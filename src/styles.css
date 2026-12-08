@@ -1,0 +1,175 @@
+:root {
+  --bg: #f6f4f8;
+  --surface: #ffffff;
+  --text: #1c1a22;
+  --muted: #6b6676;
+  --border: #e3dfe9;
+  --accent: #e2557f;
+  --accent-text: #ffffff;
+  --radius: 14px;
+  --toolbar-h: 56px;
+  color-scheme: light dark;
+  font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121016;
+    --surface: #1d1a23;
+    --text: #f1eef6;
+    --muted: #a39dad;
+    --border: #2e2a36;
+    --accent: #ff7aa2;
+    --accent-text: #1c1a22;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root { height: 100%; margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: none;
+}
+
+button, select { font: inherit; color: inherit; }
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* Notch / Dynamic Island and home indicator */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+}
+
+.title { font-size: 1.15rem; font-weight: 700; margin: 0; }
+
+.segmented {
+  display: inline-flex;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px;
+}
+.segmented button {
+  border: 0;
+  background: transparent;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 0.85rem;
+  min-height: 32px;
+}
+.segmented button.active { background: var(--accent); color: var(--accent-text); }
+
+.content {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.hero { text-align: center; padding: 24px 8px 8px; }
+.tagline { font-size: 1.05rem; line-height: 1.5; margin: 0 0 20px; }
+
+.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  border: 0;
+  border-radius: 999px;
+  padding: 14px 28px;
+  font-weight: 600;
+  min-height: 48px;
+}
+.primary:disabled { opacity: 0.45; }
+.primary.small { padding: 8px 16px; min-height: 36px; }
+
+.muted { color: var(--muted); }
+.small { font-size: 0.8rem; }
+.hint {
+  margin-top: 16px;
+  font-size: 0.9rem;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+.card h2 { font-size: 0.95rem; margin: 0 0 10px; }
+
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.row select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  /* 16px+ stops iOS from zooming on focus */
+  font-size: 16px;
+}
+
+.status {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 0.88rem;
+}
+.status dt { color: var(--muted); }
+.status dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+
+.toolbar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.toolbar button {
+  border: 0;
+  background: transparent;
+  min-height: var(--toolbar-h);
+  font-size: 0.8rem;
+  font-weight: 500;
+  padding: 4px 2px;
+  line-height: 1.25;
+}
+.toolbar button:disabled { opacity: 0.5; }
+
+.toast {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--toolbar-h) + env(safe-area-inset-bottom) + 12px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--text);
+  color: var(--bg);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  font-size: 0.9rem;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+}
+.toast span { flex: 1; }
+.toast button:not(.primary) { background: transparent; border: 0; color: inherit; padding: 6px 8px; }
