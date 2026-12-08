@@ -14,6 +14,16 @@ export function isDebugEnabled(): boolean {
   }
 }
 
+/** Turn debug on/off from inside the app (the home-screen app has no address bar for ?debug=1). */
+export function setDebugEnabled(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(KEY, '1');
+    else localStorage.removeItem(KEY);
+  } catch {
+    /* private mode */
+  }
+}
+
 export async function initDebug(): Promise<void> {
   if (!isDebugEnabled()) return;
   const { default: eruda } = await import('eruda');

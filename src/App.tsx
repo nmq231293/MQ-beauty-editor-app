@@ -19,7 +19,7 @@ import { LANGS, useI18n, type MessageKey } from './i18n';
 import { useTheme } from './theme';
 import { THEMES, type Mode } from './theme/themes';
 import { usePwa } from './pwa/usePwa';
-import { isDebugEnabled } from './debug/eruda';
+import { isDebugEnabled, setDebugEnabled } from './debug/eruda';
 import { freeCanvas } from './editor/canvas';
 import { loadPhoto, PhotoError, type Photo } from './editor/photo';
 import { Editor } from './ui/Editor';
@@ -37,6 +37,19 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<MessageKey | null>(null);
   const [lab, setLab] = useState(false);
+  const versionTaps = useRef({ n: 0, t: 0 });
+
+  // Hidden switch: tap the version 5 times within 3 s to toggle debug, then reload.
+  const onVersionTap = () => {
+    const now = Date.now();
+    const v = versionTaps.current;
+    v.n = now - v.t < 3000 ? v.n + 1 : 1;
+    v.t = v.n === 1 ? now : v.t;
+    if (v.n < 5) return;
+    v.n = 0;
+    setDebugEnabled(!debug);
+    location.reload();
+  };
   const fileInput = useRef<HTMLInputElement>(null);
 
   // The "works offline" note is informational; hide it after a few seconds.
@@ -219,7 +232,7 @@ export function App() {
                 </summary>
                 <dl className="status">
                   <dt>{t('status.version')}</dt>
-                  <dd>{__APP_VERSION__}</dd>
+                  <dd onClick={onVersionTap}>{__APP_VERSION__}</dd>
                   <dt>{t('status.build')}</dt>
                   <dd>
                     {__BUILD_SHA__} · {new Date(__BUILD_TIME__).toLocaleString(lang)}
