@@ -10,7 +10,7 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | --- | --- | --- | --- | --- |
 | 0 | Setup | Done | Sonnet 5.5 / medium | All 10 checklist items pass on both iPhones (2026-12-08) |
 | 1 | Core editor | Done | Sonnet 5.5 / medium | v0.2.1 accepted on iPhone 12 and 14 Pro Max (2026-12-08) |
-| 1b | HDR export (gain maps) | Testing on iPhone (session 2 built, v0.4.0) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; phone checklist below |
+| 1b | HDR export (gain maps) | Testing on iPhone (v0.4.1: colour fix after first 14 Pro Max test) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; phone checklist below |
 | 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | Gain map warped by the same field |
 | 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -66,6 +66,9 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-08 | Written metadata: the photo's own (Apple → log2 form from session 1), `useBaseColorSpace` forced to true (no alternate ICC is carried). Gain maps whose base image is HDR (ISO/Adobe backward direction) are ignored: the photo exports as SDR |
 | 2026-12-08 | Live HDR preview: WebGPU canvas at screen resolution over the viewport (rgba16float, display-p3, extended tone mapping, premultiplied alpha). Each SDR change copies the WebGL2 canvas into a texture (`copyExternalImageToTexture`, ImageBitmap fallback), the shader applies the ISO formula with weight 1 and follows zoom/pan from the viewport. HDR button in the editor bar; offered only with a gain map, WebGPU and an HDR screen; on by default, choice remembered; lost device recreated up to twice; any other failure falls back to SDR with a short notice. Debug overlay shows ms per frame and the copy time |
 | 2026-12-08 | Version 0.4.0 |
+| 2026-12-08 | Colour pipeline made independent of the browser's WebGL colour handling: texture upload from `getImageData` (raw working-space numbers, no `unpackColorSpace`), export readback with `readPixels` + `putImageData` into a P3 2D canvas. A startup probe checks whether a P3 WebGL buffer is honoured (clear to P3 204/51/51, read back through a P3 2D canvas); if not, the on-screen renderer uses an sRGB buffer and converts P3 → sRGB in the shader (very saturated out-of-sRGB colours clip on screen only). Test hook: localStorage `be.forceSrgbBuffer` = 1 |
+| 2026-12-08 | `test-photos/` in the project folder is git-ignored: originals for debugging can be placed there without being pushed |
+| 2026-12-08 | Version 0.4.1 |
 
 ## Changelog
 
@@ -73,6 +76,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-08 | 1b | v0.4.1: fix duller colours in exports on iPhone (P3 pixels treated as sRGB in Safari's WebGL path; reds 174/96/85 came out 165/101/90); raw pixel upload/readback + colour probe; `test-photos/` git-ignored |
 | 2026-12-08 | 1b | v0.4.0: Keep HDR export (JPEG, gain map resized with the export, EXIF before assembly), tag-48 fallback (`makernote-33`), live WebGPU HDR preview with HDR button and debug timings, HEIC rebuild route removed, HDR note replaced by HDR toggle/notes in EN and VI |
 | 2026-12-08 | 1b | v0.3.0: gain-map library (`src/hdr/`), HDR lab under App status (debug only), gain map probed at import (logged, not yet used), grayscale JPEG encoder in the worker, favicon path fix |
 | 2026-12-08 | 1 | Phase 1 done: checklist passes on both iPhones (12: smooth with 48 MP; 14 Pro Max: all items); icon and close dialog confirmed |
@@ -99,6 +103,8 @@ Newest first. One line per change, with the phase.
 - HDR preview uses weight 1: browsers do not report the screen's current HDR headroom, so highlights above it clip, where Photos scales the gain down smoothly. The preview can look slightly harsher than Photos in the brightest areas; the exported file is unaffected.
 - HDR preview cost per frame on iPhone is not yet measured. In headless Chrome (software GPU) the WebGL→WebGPU copy is a CPU readback (~1 s), so it says nothing about Safari. If the phones show a slow copy, the fallback is to run the colour pass in WebGPU directly or copy only on slider release.
 - Size estimate ignores the gain map (adds about 1–2% to a 12 MP JPEG).
+- Not yet known on Safari: whether the colour probe reports the P3 WebGL buffer as honoured (`[color]` line in eruda). If not, the editor screen clips colours outside sRGB (exports are exact either way).
+- Raw upload/readback adds a `getImageData` of the working image when a photo opens (~20 MB transient at 2560 px) and of the full-size source on Original exports (~48 MB transient at 12 MP).
 - HDR preview samples the working image without mipmaps; at fit zoom it may alias slightly more than the SDR canvas.
 
 ## Test results
@@ -196,7 +202,11 @@ All checklist items pass (reported by user). JPEG and PNG exports show the Displ
 
 Works smoothly, including a 48 MP photo (reported by user). On 14 Pro Max the close confirmation did not appear while it did on iPhone 12; replaced by an in-app dialog in v0.2.1.
 
-### Phase 1b – iPhone 12 Pro Max and iPhone 14 Pro Max (v0.4.0, to fill in)
+### Phase 1b – first test on iPhone 14 Pro Max, v0.4.0, 2026-12-08
+
+Reported by the user: HDR export works and looks better than the SDR export, but less good than the original: face less bright, red phone case less red. Analysis of the three files (as received through the chat, which re-encodes to 1512×2016 and drops gain maps): SDR brightness of the export equals the original within 0.01 stop; colours are desaturated in exactly the way P3 numbers interpreted as sRGB would be (predicted red case 165/101/90, measured 165/101/90). Cause: Safari's WebGL canvas colour handling (P3 buffer treated as sRGB at one step). Fixed in v0.4.1; in headless Chrome the export now matches the source exactly (PNG, max difference 0), also with the Safari behaviour forced. HDR brightness of the export versus the original could not be checked from these files (gain maps removed in transit).
+
+### Phase 1b – iPhone 12 Pro Max and iPhone 14 Pro Max (v0.4.1, to fill in)
 
 Turn debug on (tap the version 5 times) to see the HDR timing overlay and `[export]` / `[hdr]` lines in eruda.
 

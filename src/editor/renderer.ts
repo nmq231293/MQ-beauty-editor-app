@@ -1,13 +1,20 @@
 // WebGL2 renderer: draws the source image through the edit pipeline.
 // Phase 1: colour adjustments only. Phase 2 adds the warp mesh in front of this pass.
+//
+// Colour: pixels go in and out as raw numbers in the working colour space (P3 on
+// iPhone), so no browser colour conversion touches them: upload from getImageData,
+// export through readPixels. Only the on-screen buffer relies on the browser, and where
+// it does not honour a P3 buffer (Safari), the shader converts to sRGB for the screen.
 import type { EditState } from './editState';
-import { workingColorSpace } from './canvas';
+import { createCanvas, get2d, workingColorSpace } from './canvas';
+import { webglColorInfo } from './colorProbe';
 
 const VERT = `#version 300 es
 in vec2 aPos;
 out vec2 vUv;
 void main() {
-  vUv = aPos * 0.5 + 0.5;
+  // Texture rows are top-down (raw upload), screen y is bottom-up.
+  vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
 
@@ -19,6 +26,7 @@ uniform float uExposure;   // stops
 uniform float uContrast;   // slope around mid-grey
 uniform float uSaturation; // 1 = unchanged
 uniform float uWarmth;     // -1..1
+uniform bool uToSrgb;      // P3 numbers -> sRGB numbers (screen buffer is sRGB)
 out vec4 outColor;
 
 vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
@@ -38,7 +46,14 @@ void main() {
   float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(luma), c, uSaturation);
 
-  outColor = vec4(clamp(c, 0.0, 1.0), src.a);
+  c = clamp(c, 0.0, 1.0);
+  if (uToSrgb) {
+    // Exact sRGB transfer both ways, Display P3 -> sRGB primaries (D65), clipped to sRGB.
+    vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+    l = clamp(mat3(1.2249, -0.0420, -0.0197, -0.2247, 1.0419, -0.0786, 0.0, 0.0, 1.0979) * l, 0.0, 1.0);
+    c = mix(12.92 * l, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), l));
+  }
+  outColor = vec4(c, src.a);
 }`;
 
 function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
@@ -66,12 +81,20 @@ export class Renderer {
   private buffer: WebGLBuffer | null = null;
   private texture: WebGLTexture | null = null;
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
-  private source: TexImageSource | null = null;
+  private source: HTMLCanvasElement | null = null;
+  /** Screen output converted to sRGB because the P3 buffer is not honoured. */
+  private toSrgb = false;
+  private readonly output: 'screen' | 'raw';
   private lastEdit: EditState | null = null;
   private lost = false;
 
-  constructor(canvas: HTMLCanvasElement, opts: { preserveDrawingBuffer?: boolean } = {}) {
+  /**
+   * output 'screen': shown on screen (colour-corrected where needed).
+   * output 'raw': read back with readToCanvas() for export, working-space numbers.
+   */
+  constructor(canvas: HTMLCanvasElement, opts: { preserveDrawingBuffer?: boolean; output?: 'screen' | 'raw' } = {}) {
     this.canvas = canvas;
+    this.output = opts.output ?? 'screen';
     const gl = canvas.getContext('webgl2', {
       alpha: false,
       antialias: false,
@@ -105,8 +128,8 @@ export class Renderer {
   private init(): void {
     const gl = this.gl;
     const cs = workingColorSpace();
-    if ('drawingBufferColorSpace' in gl) gl.drawingBufferColorSpace = cs;
-    if ('unpackColorSpace' in gl) gl.unpackColorSpace = cs;
+    this.toSrgb = this.output === 'screen' && cs === 'display-p3' && !webglColorInfo().bufferP3;
+    if ('drawingBufferColorSpace' in gl) gl.drawingBufferColorSpace = this.toSrgb ? 'srgb' : cs;
 
     const prog = gl.createProgram()!;
     const vs = compile(gl, gl.VERTEX_SHADER, VERT);
@@ -128,7 +151,7 @@ export class Renderer {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
-    for (const name of ['uImage', 'uExposure', 'uContrast', 'uSaturation', 'uWarmth']) {
+    for (const name of ['uImage', 'uExposure', 'uContrast', 'uSaturation', 'uWarmth', 'uToSrgb']) {
       this.uniforms[name] = gl.getUniformLocation(prog, name);
     }
   }
@@ -147,14 +170,18 @@ export class Renderer {
     this.upload(source);
   }
 
-  private upload(source: TexImageSource): void {
+  /** Upload raw working-space numbers (no browser colour conversion on the way in). */
+  private upload(source: HTMLCanvasElement): void {
     const gl = this.gl;
+    const cs = workingColorSpace();
+    const pixels = get2d(source, cs).getImageData(0, 0, source.width, source.height, { colorSpace: cs }).data;
     if (this.texture) gl.deleteTexture(this.texture);
     this.texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, source.width, source.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -176,7 +203,36 @@ export class Renderer {
     gl.uniform1f(this.uniforms.uContrast, 1 + (a.contrast / 100) * 0.5);
     gl.uniform1f(this.uniforms.uSaturation, 1 + a.saturation / 100);
     gl.uniform1f(this.uniforms.uWarmth, a.warmth / 100);
+    gl.uniform1i(this.uniforms.uToSrgb, this.toSrgb ? 1 : 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  /**
+   * Copy the last render into a new 2D canvas in the working colour space, using
+   * readPixels + putImageData so the numbers stay exactly as rendered.
+   * Needs preserveDrawingBuffer or a call right after render().
+   */
+  readToCanvas(): HTMLCanvasElement {
+    const gl = this.gl;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const buf = new Uint8ClampedArray(w * h * 4);
+    gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    // readPixels is bottom-up; flip in place.
+    const row = w * 4;
+    const tmp = new Uint8ClampedArray(row);
+    for (let y = 0; y < h >> 1; y++) {
+      const a = y * row;
+      const b = (h - 1 - y) * row;
+      tmp.set(buf.subarray(a, a + row));
+      buf.copyWithin(a, b, b + row);
+      buf.set(tmp, b);
+    }
+    const cs = workingColorSpace();
+    const out = createCanvas(w, h);
+    get2d(out, cs).putImageData(new ImageData(buf, w, h, { colorSpace: cs }), 0, 0);
+    return out;
   }
 
   /**

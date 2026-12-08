@@ -162,12 +162,12 @@ async function encodeCanvas(rendered: HTMLCanvasElement, format: ExportFormat, q
 /** Render `source` through the edit pipeline into a new canvas (GPU memory freed afterwards). */
 function renderWithEdit(source: HTMLCanvasElement, edit: EditState): HTMLCanvasElement {
   const glCanvas = createCanvas(source.width, source.height);
-  const r = new Renderer(glCanvas, { preserveDrawingBuffer: true });
+  const r = new Renderer(glCanvas, { preserveDrawingBuffer: true, output: 'raw' });
   try {
     r.setSource(source);
     r.render(edit);
-    // Copy out before the context is released.
-    return copyTo2d(glCanvas, supportsP3Canvas() ? 'display-p3' : 'srgb');
+    // Raw readback: Safari's WebGL canvas colour handling never touches export pixels.
+    return r.readToCanvas();
   } finally {
     r.dispose();
     freeCanvas(glCanvas);

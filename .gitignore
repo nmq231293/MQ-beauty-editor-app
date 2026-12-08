@@ -6,3 +6,6 @@ dev-dist/
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+
+# Personal test photos (never pushed)
+test-photos/
