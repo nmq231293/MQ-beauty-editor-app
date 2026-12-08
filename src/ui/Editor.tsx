@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
+import { isDebugEnabled } from '../debug/eruda';
 import { useTheme } from '../theme';
 import { isNeutral, NEUTRAL_EDIT } from '../editor/editState';
 import type { Photo } from '../editor/photo';
@@ -24,6 +25,7 @@ import { AdjustPanel } from './AdjustPanel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ExportPanel } from './ExportPanel';
 import { Viewport, type ViewportHandle } from './Viewport';
+import { useHdrPreview } from './useHdrPreview';
 
 type Tab = 'adjust' | 'face' | 'body' | 'hair' | 'export';
 const TABS: { id: Tab; label: MessageKey; icon: LucideIcon; soon?: MessageKey }[] = [
@@ -49,6 +51,22 @@ export function Editor({ photo, onClose }: Props) {
   const [comparing, setComparing] = useState(false);
   const [glError, setGlError] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [debug] = useState(isDebugEnabled);
+  const hdr = useHdrPreview(
+    photo,
+    () => viewport.current?.canvas ?? null,
+    () => viewport.current?.getView() ?? null,
+    debug,
+  );
+  const [hdrNotice, setHdrNotice] = useState(false);
+
+  // Tell the user once when the HDR preview had to switch off.
+  useEffect(() => {
+    if (!hdr.failed) return;
+    setHdrNotice(true);
+    const id = setTimeout(() => setHdrNotice(false), 5000);
+    return () => clearTimeout(id);
+  }, [hdr.failed]);
 
   // One renderer per photo; GPU memory is released when the photo closes.
   useEffect(() => {
@@ -73,7 +91,8 @@ export function Editor({ photo, onClose }: Props) {
   // Re-render on every edit change (cheap: one full-screen pass).
   useEffect(() => {
     renderer.current?.render(comparing ? NEUTRAL_EDIT : history.edit);
-  }, [history.edit, comparing]);
+    hdr.invalidate();
+  }, [history.edit, comparing, hdr.invalidate]);
 
   // Desktop shortcuts: Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl+Y.
   useEffect(() => {
@@ -115,6 +134,16 @@ export function Editor({ photo, onClose }: Props) {
           </button>
         </div>
         <div className="pill">
+          {hdr.available && (
+            <button
+              className={`compare-btn hdr-btn${hdr.on ? ' active' : ''}`}
+              onClick={() => hdr.setOn(!hdr.on)}
+              aria-pressed={hdr.on}
+              aria-label={t('editor.hdrToggle')}
+            >
+              {t('editor.hdr')}
+            </button>
+          )}
           <button
             className={`compare-btn${comparing ? ' active' : ''}`}
             onPointerDown={(e) => {
@@ -133,9 +162,17 @@ export function Editor({ photo, onClose }: Props) {
       </header>
 
       <div className="stage">
-        <Viewport ref={viewport} imageWidth={photo.working.width} imageHeight={photo.working.height} />
+        <Viewport ref={viewport} imageWidth={photo.working.width} imageHeight={photo.working.height} onView={hdr.onView}>
+          {hdr.active && <canvas ref={hdr.canvasRef} className="viewport-hdr" />}
+        </Viewport>
         {comparing && <span className="badge">{t('editor.original')}</span>}
+        {debug && hdr.stats && (
+          <span className="debug-stats">
+            {t('editor.hdrStats', { ms: hdr.stats.medianMs, copy: hdr.stats.copyMedianMs, p90: hdr.stats.p90Ms, path: hdr.stats.copyPath })}
+          </span>
+        )}
         {glError && <p className="error overlay">{t('editor.glError', { msg: glError })}</p>}
+        {hdrNotice && <p className="error overlay">{t('editor.hdrFailed')}</p>}
       </div>
 
       <div className="sheet">

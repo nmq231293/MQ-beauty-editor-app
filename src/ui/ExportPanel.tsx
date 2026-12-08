@@ -4,6 +4,7 @@ import { useI18n, type MessageKey } from '../i18n';
 import type { EditState } from '../editor/editState';
 import type { Photo } from '../editor/photo';
 import {
+  canKeepHdr,
   canKeepMetadata,
   estimateSize,
   exportPhoto,
@@ -33,9 +34,10 @@ interface Settings {
   preset: SizePreset;
   custom: number;
   strip: boolean;
+  hdr: boolean;
 }
 
-const DEFAULTS: Settings = { format: 'jpeg', quality: 95, preset: 'original', custom: 1600, strip: true };
+const DEFAULTS: Settings = { format: 'jpeg', quality: 95, preset: 'original', custom: 1600, strip: true, hdr: true };
 
 function loadSettings(): Settings {
   try {
@@ -77,7 +79,8 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
   const { longSide, capped } = resolveLongSide(photo, s.preset, s.custom);
   const outSize = fitLongSide(photo.width, photo.height, longSide);
   const keepPossible = canKeepMetadata(photo, s.format);
-  const opts = { format: s.format, quality: s.quality, longSide, stripMetadata: s.strip };
+  const hdrPossible = canKeepHdr(photo, s.format);
+  const opts = { format: s.format, quality: s.quality, longSide, stripMetadata: s.strip, hdr: s.hdr };
 
   // Debounced size estimate; AVIF is slow, so wait a little longer.
   useEffect(() => {
@@ -104,6 +107,7 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
       const r = await exportPhoto(photo, edit, opts, setStage);
       console.info(
         `[export] ${r.file.name} ${r.width}x${r.height} ${r.file.size} B (estimate ${estimate ?? '?'} B) in ${Math.round(r.ms)} ms, profile=${r.colorProfile}`,
+        r.hdr ? `hdr: gain map ${r.hdr.gainMapWidth}x${r.hdr.gainMapHeight} ${r.hdr.gainMapBytes} B, +${Math.round(r.hdr.ms)} ms` : `hdr: none${r.hdrError ? ` (${r.hdrError})` : ''}`,
       );
       setResult(r);
     } catch (err) {
@@ -197,6 +201,19 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
       {!s.strip && !keepPossible && <p className="muted small">{t('export.keepUnsupported')}</p>}
       {photo.exif?.hasLocation && s.strip && <p className="muted small">{t('export.locationRemoved')}</p>}
 
+      {photo.gainMap &&
+        (hdrPossible ? (
+          <>
+            <label className="row toggle">
+              <span>{t('export.hdr')}</span>
+              <input type="checkbox" checked={s.hdr} onChange={(e) => update({ hdr: e.target.checked })} />
+            </label>
+            <p className="muted small">{t(s.hdr ? 'export.hdrHint' : 'export.hdrOff')}</p>
+          </>
+        ) : (
+          <p className="muted small">{t('export.hdrJpegOnly', { format: info.label })}</p>
+        ))}
+
       <p className="estimate">
         <span>{t('export.estimate')}</span>
         <strong>{estimate === null ? '…' : `≈ ${formatBytes(estimate, lang)}`}</strong>
@@ -219,6 +236,22 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
             <span className="muted small">
               {result.colorProfile ? t('export.profileYes') : t('export.profileNo')} ·{' '}
               {result.metadataKept ? t('export.metaKept') : t('export.metaStripped')}
+              {result.hdr && (
+                <>
+                  <br />
+                  {t('export.resultHdr', {
+                    w: result.hdr.gainMapWidth,
+                    h: result.hdr.gainMapHeight,
+                    s: (result.hdr.ms / 1000).toLocaleString(lang, { maximumFractionDigits: 2 }),
+                  })}
+                </>
+              )}
+              {!result.hdr && photo.gainMap && (
+                <>
+                  <br />
+                  {result.hdrError ? t('export.hdrFailed', { msg: result.hdrError }) : t('export.resultSdr')}
+                </>
+              )}
             </span>
           </p>
           <div className="row-buttons">
@@ -234,8 +267,6 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
           <p className="muted small">{t('export.saveHint')}</p>
         </div>
       )}
-
-      <p className="muted small">{t('export.hdrNote')}</p>
     </div>
   );
 }

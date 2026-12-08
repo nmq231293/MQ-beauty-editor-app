@@ -97,11 +97,11 @@ async function analyse(file: File): Promise<PhotoResult> {
   }
   if (!info) return result;
 
-  const methods: DecodeMethod[] = info.container === 'heic' ? ['patch', 'rebuild'] : ['jpeg'];
+  const methods: DecodeMethod[] = [info.container === 'heic' ? 'patch' : 'jpeg'];
   for (const method of methods) {
     const tryRes: DecodeTry = { method, ok: false };
     try {
-      const dec = await decodeGainMap(file, info, method);
+      const dec = await decodeGainMap(file, info);
       const c = dec.canvas;
       tryRes.ok = true;
       tryRes.ms = Math.round(dec.ms);

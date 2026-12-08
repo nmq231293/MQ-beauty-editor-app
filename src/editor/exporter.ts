@@ -6,6 +6,8 @@ import { fitLongSide, maxExportLongSide } from './limits';
 import type { Photo } from './photo';
 import { Renderer } from './renderer';
 import type { EncodeRequest, EncodeResponse, WorkerFormat } from '../workers/encode.worker';
+import { attachGainMap } from '../hdr/hdrJpeg';
+import { getPhotoGainMap } from '../hdr/source';
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'avif';
 export type SizePreset = 'original' | '3840' | '2048' | '1080' | 'custom';
@@ -26,6 +28,16 @@ export interface ExportOptions {
   quality: number; // 10..100, ignored for PNG
   longSide: number;
   stripMetadata: boolean;
+  /** Keep the photo's HDR gain map (JPEG only, when the photo has one). */
+  hdr: boolean;
+}
+
+export interface HdrExportInfo {
+  gainMapWidth: number;
+  gainMapHeight: number;
+  gainMapBytes: number;
+  /** Time HDR added to the export (gain-map decode on first use, resize, encode, assembly). */
+  ms: number;
 }
 
 export interface ExportResult {
@@ -35,6 +47,10 @@ export interface ExportResult {
   ms: number;
   colorProfile: boolean;
   metadataKept: boolean;
+  /** Set when the export carries a gain map. */
+  hdr: HdrExportInfo | null;
+  /** Set when HDR was wanted but could not be added (the file is then SDR). */
+  hdrError: string | null;
 }
 
 /** Target long side for a preset: never upscales, never exceeds Safari's canvas limit. */
@@ -44,6 +60,11 @@ export function resolveLongSide(photo: Photo, preset: SizePreset, custom: number
   const wanted = preset === 'original' ? origLong : preset === 'custom' ? custom : Number(preset);
   const longSide = Math.max(16, Math.min(wanted, origLong, limit));
   return { longSide, capped: wanted > limit && limit < origLong };
+}
+
+/** HDR (gain map) export is possible: JPEG output from a photo with a gain map. */
+export function canKeepHdr(photo: Photo, format: ExportFormat): boolean {
+  return format === 'jpeg' && !!photo.gainMap;
 }
 
 /** Metadata can only be carried over for JPEG -> JPEG. */
@@ -153,7 +174,7 @@ function renderWithEdit(source: HTMLCanvasElement, edit: EditState): HTMLCanvasE
   }
 }
 
-export type ExportStage = 'decode' | 'render' | 'encode';
+export type ExportStage = 'decode' | 'render' | 'encode' | 'hdr';
 
 export async function exportPhoto(
   photo: Photo,
@@ -190,9 +211,28 @@ export async function exportPhoto(
     freeCanvas(rendered);
   }
 
+  // EXIF goes in before the gain map: MPF offsets are relative to the final primary.
   let bytes = encoded.bytes;
   const keep = !opts.stripMetadata && canKeepMetadata(photo, opts.format);
   if (keep) bytes = insertJpegExif(bytes, photo.exif!.app1);
+
+  let hdr: HdrExportInfo | null = null;
+  let hdrError: string | null = null;
+  if (opts.hdr && canKeepHdr(photo, opts.format)) {
+    onStage?.('hdr');
+    const tHdr = performance.now();
+    try {
+      const gm = await getPhotoGainMap(photo);
+      if (!gm) throw new Error('gain map could not be decoded');
+      const r = await attachGainMap(bytes, gm, { width, height }, photo);
+      bytes = r.bytes;
+      hdr = { gainMapWidth: r.gainMapWidth, gainMapHeight: r.gainMapHeight, gainMapBytes: r.gainMapBytes, ms: performance.now() - tHdr };
+    } catch (err) {
+      // Still deliver the SDR file; the result card says HDR was dropped.
+      hdrError = err instanceof Error ? err.message : String(err);
+      console.warn('[export] HDR dropped', err);
+    }
+  }
 
   const info = formatInfo(opts.format);
   const base = photo.name.replace(/\.[^.]+$/, '') || 'photo';
@@ -204,6 +244,8 @@ export async function exportPhoto(
     ms: performance.now() - t0,
     colorProfile: encoded.colorProfile,
     metadataKept: keep,
+    hdr,
+    hdrError,
   };
 }
 

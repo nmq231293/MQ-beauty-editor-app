@@ -1,6 +1,6 @@
 // Minimal HEIF (ISO/IEC 23008-12) reader: items, references, properties and locations.
-// Enough to find gain-map items and to patch or rebuild a file around one of them.
-import { ascii, ByteWriter, concat, cstring, u16, u32, uint } from './bytes';
+// Enough to find gain-map items and to patch a file around one of them.
+import { ascii, concat, cstring, u16, u32, uint } from './bytes';
 
 export interface Box {
   type: string;
@@ -274,43 +274,3 @@ export const refsFrom = (h: Heif, type: string, from: number): number[] =>
 
 export const refsTo = (h: Heif, type: string, to: number): number[] =>
   h.refs.filter((r) => r.type === type && r.to.includes(to)).map((r) => r.from);
-
-/**
- * Build a minimal single-item HEIF whose primary image is `id` (coded item, not a grid).
- * Copies the item's codec configuration and transform properties.
- */
-export function rebuildSingleItemHeif(b: Uint8Array, h: Heif, id: number): Uint8Array | null {
-  const item = h.items.get(id);
-  const data = itemData(b, h, id);
-  if (!item || !data || item.type === 'grid') return null;
-
-  const keep = ['hvcC', 'av1C', 'ispe', 'pixi', 'irot', 'imir', 'colr'];
-  const props: { box: Uint8Array; essential: boolean }[] = [];
-  for (const a of h.assoc.get(id) ?? []) {
-    const bx = h.propBoxes[a.index - 1];
-    if (bx && keep.includes(bx.type)) props.push({ box: b.subarray(bx.start, bx.end), essential: a.essential });
-  }
-
-  const box = (type: string, body: Uint8Array) => new ByteWriter().u32(8 + body.length).ascii(type).bytes(body).toBytes();
-  const full = (type: string, version: number, body: Uint8Array) =>
-    box(type, concat([new Uint8Array([version, 0, 0, 0]), body]));
-
-  const ftyp = box('ftyp', new ByteWriter().ascii(item.type === 'av01' ? 'avif' : 'heic').u32(0).ascii('mif1').ascii(item.type === 'av01' ? 'avif' : 'heic').toBytes());
-  const hdlr = full('hdlr', 0, new ByteWriter().u32(0).ascii('pict').u32(0).u32(0).u32(0).u8(0).toBytes());
-  const pitm = full('pitm', 0, new ByteWriter().u16(1).toBytes());
-  const infe = full('infe', 2, new ByteWriter().u16(1).u16(0).ascii(item.type).u8(0).toBytes());
-  const iinf = full('iinf', 0, concat([new ByteWriter().u16(1).toBytes(), infe]));
-  const ipco = box('ipco', concat(props.map((p) => p.box)));
-  const ipmaBody = new ByteWriter().u32(1).u16(1).u8(props.length);
-  props.forEach((p, i) => ipmaBody.u8((p.essential ? 0x80 : 0) | (i + 1)));
-  const iprp = box('iprp', concat([ipco, full('ipma', 0, ipmaBody.toBytes())]));
-  const ilocFor = (offset: number) =>
-    full('iloc', 0, new ByteWriter().u8(0x44).u8(0x00).u16(1).u16(1).u16(0).u16(1).u32(offset).u32(data.length).toBytes());
-
-  const metaFor = (offset: number) => full('meta', 0, concat([hdlr, pitm, ilocFor(offset), iinf, iprp]));
-  const metaSize = metaFor(0).length;
-  const dataOffset = ftyp.length + metaSize + 8;
-  const meta = metaFor(dataOffset);
-  const mdatHeader = new ByteWriter().u32(8 + data.length).ascii('mdat').toBytes();
-  return concat([ftyp, meta, mdatHeader, data]);
-}

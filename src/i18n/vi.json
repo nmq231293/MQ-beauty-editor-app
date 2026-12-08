@@ -83,7 +83,6 @@
   "export.save": "Lưu / Chia sẻ",
   "export.download": "Tải xuống",
   "export.saveHint": "Trong bảng chia sẻ, chọn Lưu hình ảnh (vào Ảnh) hoặc Lưu vào Tệp.",
-  "export.hdrNote": "Độ sáng HDR của ảnh iPhone không được giữ: trình duyệt bỏ dữ liệu HDR nên ảnh xuất có thể trông kém sáng hơn trên màn hình HDR.",
   "home.headline": "Đẹp hơn, riêng tư tuyệt đối",
   "home.features": "Công cụ sắp có",
   "theme.title": "Giao diện",
@@ -133,5 +132,17 @@
   "lab.copy": "Sao chép báo cáo",
   "lab.copied": "Đã sao chép báo cáo. Hãy dán vào khung chat.",
   "lab.copyFailed": "Không sao chép được: mở báo cáo bên dưới và chọn đoạn văn bản.",
-  "lab.report": "Báo cáo (JSON)"
+  "lab.report": "Báo cáo (JSON)",
+  "export.hdr": "Giữ độ sáng HDR",
+  "export.hdrHint": "Lưu kèm bản đồ HDR (gain map) của ảnh để vùng sáng vẫn rực trong ứng dụng Ảnh (iOS 18 trở lên). Ứng dụng khác hiển thị ảnh thường.",
+  "export.hdrOff": "Đã tắt HDR: ảnh được lưu không có HDR và có thể trông kém sáng hơn ảnh gốc trên màn hình HDR.",
+  "export.hdrJpegOnly": "Độ sáng HDR chỉ được giữ khi xuất JPEG. Ảnh {format} được lưu không có HDR và có thể trông kém sáng hơn trên màn hình HDR.",
+  "export.stage.hdr": "Đang thêm HDR…",
+  "export.resultHdr": "Bản đồ HDR {w} × {h} (+{s} giây)",
+  "export.resultSdr": "Đã lưu không có HDR",
+  "export.hdrFailed": "Không thêm được HDR ({msg}); ảnh được lưu không có HDR.",
+  "editor.hdr": "HDR",
+  "editor.hdrToggle": "Xem độ sáng HDR khi chỉnh",
+  "editor.hdrFailed": "Thiết bị này không xem trước HDR được. Ảnh xuất vẫn giữ HDR.",
+  "editor.hdrStats": "HDR {ms} ms/khung (sao chép {copy} ms, p90 {p90} ms, {path})"
 }

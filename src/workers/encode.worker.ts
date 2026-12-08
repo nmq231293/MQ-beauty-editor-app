@@ -1,8 +1,9 @@
 // Encoding off the main thread: WebP/AVIF (Safari's canvas cannot encode either) and
-// grayscale JPEG for HDR gain maps (canvas JPEG is always 3-channel).
+// JPEG for HDR gain maps (grayscale, or RGB without a colour profile; canvas JPEG is
+// always 3-channel and may carry an ICC profile, which gain maps must not have).
 // Each codec's WASM is loaded on first use and cached by the service worker.
 
-export type WorkerFormat = 'webp' | 'avif' | 'jpeg-gray';
+export type WorkerFormat = 'webp' | 'avif' | 'jpeg-gray' | 'jpeg-rgb';
 
 export interface EncodeRequest {
   id: number;
@@ -10,14 +11,16 @@ export interface EncodeRequest {
   quality: number; // 1..100
   width: number;
   height: number;
-  pixels: ArrayBuffer; // RGBA, sRGB (jpeg-gray: R = G = B = value)
+  pixels: ArrayBuffer; // RGBA, sRGB (gain maps: raw values, jpeg-gray uses R)
 }
 
 export type EncodeResponse =
   | { id: number; ok: true; bytes: ArrayBuffer; ms: number }
   | { id: number; ok: false; error: string };
 
-const GRAYSCALE = 1; // MozJpegColorSpace.GRAYSCALE (const enum, not importable here)
+// MozJpegColorSpace (const enum, not importable here).
+const GRAYSCALE = 1;
+const YCbCr = 3;
 
 self.onmessage = async (e: MessageEvent<EncodeRequest>) => {
   const { id, format, quality, width, height, pixels } = e.data;
@@ -37,8 +40,16 @@ self.onmessage = async (e: MessageEvent<EncodeRequest>) => {
       bytes = await encode(data, { quality, speed: 8, subsample: full ? 3 : 1, enableSharpYUV: !full });
     } else {
       const { default: encode } = await import('@jsquash/jpeg/encode');
-      // Single-channel baseline JPEG: what gain-map readers expect.
-      bytes = await encode(data, { quality, color_space: GRAYSCALE, progressive: false, optimize_coding: true, auto_subsample: false });
+      // Baseline JPEG, what gain-map readers expect. RGB maps keep full-resolution chroma.
+      const gray = format === 'jpeg-gray';
+      bytes = await encode(data, {
+        quality,
+        color_space: gray ? GRAYSCALE : YCbCr,
+        progressive: false,
+        optimize_coding: true,
+        auto_subsample: false,
+        chroma_subsample: 1,
+      });
     }
     const res: EncodeResponse = { id, ok: true, bytes, ms: performance.now() - t0 };
     (self as unknown as Worker).postMessage(res, [bytes]);

@@ -83,7 +83,6 @@
   "export.save": "Save / Share",
   "export.download": "Download",
   "export.saveHint": "In the share sheet choose Save Image (Photos) or Save to Files.",
-  "export.hdrNote": "HDR brightness from iPhone photos is not kept: browsers drop the HDR data, so exports can look less bright on HDR screens.",
   "home.headline": "Look your best, privately",
   "home.features": "Coming tools",
   "theme.title": "Appearance",
@@ -133,5 +132,17 @@
   "lab.copy": "Copy report",
   "lab.copied": "Report copied. Paste it in the chat.",
   "lab.copyFailed": "Copy failed: open the report below and select the text.",
-  "lab.report": "Report (JSON)"
+  "lab.report": "Report (JSON)",
+  "export.hdr": "Keep HDR brightness",
+  "export.hdrHint": "Saves the photo's HDR gain map, so bright highlights stay bright in Photos (iOS 18 or later). Other apps show the normal image.",
+  "export.hdrOff": "HDR off: the file is saved without HDR and can look less bright than the original on HDR screens.",
+  "export.hdrJpegOnly": "HDR brightness is kept only in JPEG. {format} files are saved without it and can look less bright on HDR screens.",
+  "export.stage.hdr": "Adding HDR…",
+  "export.resultHdr": "HDR gain map {w} × {h} (+{s} s)",
+  "export.resultSdr": "Saved without HDR",
+  "export.hdrFailed": "HDR could not be added ({msg}); saved without it.",
+  "editor.hdr": "HDR",
+  "editor.hdrToggle": "Show HDR brightness while editing",
+  "editor.hdrFailed": "HDR preview is not available on this device. Exports still keep HDR.",
+  "editor.hdrStats": "HDR {ms} ms/frame (copy {copy} ms, p90 {p90} ms, {path})"
 }

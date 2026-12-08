@@ -1,14 +1,21 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from 'react';
+import type { ViewState } from '../hdr/preview';
 
 export interface ViewportHandle {
   canvas: HTMLCanvasElement | null;
   fit: () => void;
+  /** Current zoom/pan and box size (CSS px). */
+  getView: () => ViewState | null;
 }
 
 interface Props {
   imageWidth: number;
   imageHeight: number;
   ref?: Ref<ViewportHandle>;
+  /** Called in the animation frame that applies a new zoom/pan (used by the HDR preview). */
+  onView?: (v: ViewState) => void;
+  /** Overlays drawn above the canvas, filling the box (no pointer events). */
+  children?: ReactNode;
 }
 
 interface View {
@@ -21,7 +28,7 @@ const DOUBLE_TAP_MS = 300;
 const MAX_ZOOM_DEVICE_PX = 4; // max: 1 image px = 4 device px
 
 /** Pinch-zoom / pan stage for the render canvas. Transforms are written straight to the DOM. */
-export function Viewport({ imageWidth, imageHeight, ref }: Props) {
+export function Viewport({ imageWidth, imageHeight, ref, onView, children }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const view = useRef<View>({ s: 1, tx: 0, ty: 0 });
@@ -30,6 +37,14 @@ export function Viewport({ imageWidth, imageHeight, ref }: Props) {
   const pinch = useRef<{ dist: number; cx: number; cy: number } | null>(null);
   const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
   const raf = useRef(0);
+  const onViewRef = useRef(onView);
+  onViewRef.current = onView;
+
+  const getView = useCallback((): ViewState | null => {
+    const box = boxRef.current;
+    if (!box) return null;
+    return { ...view.current, bw: box.clientWidth, bh: box.clientHeight };
+  }, []);
 
   const apply = useCallback(() => {
     cancelAnimationFrame(raf.current);
@@ -38,8 +53,10 @@ export function Viewport({ imageWidth, imageHeight, ref }: Props) {
       if (!c) return;
       const { s, tx, ty } = view.current;
       c.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${s})`;
+      const v = getView();
+      if (v) onViewRef.current?.(v);
     });
-  }, []);
+  }, [getView]);
 
   const maxScale = () => Math.max(fitScale.current * 2, MAX_ZOOM_DEVICE_PX / devicePixelRatio);
 
@@ -78,7 +95,7 @@ export function Viewport({ imageWidth, imageHeight, ref }: Props) {
     [clamp, apply],
   );
 
-  useImperativeHandle(ref, () => ({ canvas: canvasRef.current, fit }), [fit]);
+  useImperativeHandle(ref, () => ({ canvas: canvasRef.current, fit, getView }), [fit, getView]);
 
   // Refit on image change and on box resize (rotation, panel open/close).
   useEffect(() => {
@@ -175,6 +192,7 @@ export function Viewport({ imageWidth, imageHeight, ref }: Props) {
       onWheel={onWheel}
     >
       <canvas ref={canvasRef} className="viewport-canvas" style={{ width: imageWidth, height: imageHeight }} />
+      {children}
     </div>
   );
 }

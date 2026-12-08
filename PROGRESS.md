@@ -2,7 +2,7 @@
 
 Repo: https://github.com/nmq231293/MQ-beauty-editor-app
 Plan: `Beauty Editor PWA – Build Plan.md` (same folder)
-Test devices: iPhone 12 (baseline), iPhone 14 Pro Max
+Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative target), iPhone 14 Pro Max
 
 ## Phase status
 
@@ -10,7 +10,7 @@ Test devices: iPhone 12 (baseline), iPhone 14 Pro Max
 | --- | --- | --- | --- | --- |
 | 0 | Setup | Done | Sonnet 5.5 / medium | All 10 checklist items pass on both iPhones (2026-12-08) |
 | 1 | Core editor | Done | Sonnet 5.5 / medium | v0.2.1 accepted on iPhone 12 and 14 Pro Max (2026-12-08) |
-| 1b | HDR export (gain maps) | In progress (session 1 of 2: spike + gain-map library) | Opus 5.5 / high | v0.3.0: HDR lab; waiting for iPhone spike report |
+| 1b | HDR export (gain maps) | Testing on iPhone (session 2 built, v0.4.0) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; phone checklist below |
 | 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | Gain map warped by the same field |
 | 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -56,7 +56,16 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-08 | Apple headroom: XMP `HDRGainMapHeadroom` (newer iOS writes it next to the map) is preferred; MakerNote 33/48 formula as fallback. On the iPhone sample both agree (4.6635 vs 4.6634) |
 | 2026-12-08 | Internal form for Apple maps: log2 gain over [0, log2 headroom], gamma 1, zero offsets (exactly Apple's ratio 1 + (H − 1)·g); conversion by a 256-entry lookup table |
 | 2026-12-08 | Writer layout: primary = JFIF/ICC + hdrgm XMP (Google container directory) + ISO version APP2 + MPF; gain map = grayscale baseline JPEG (@jsquash/jpeg, mozjpeg) + hdrgm XMP + ISO metadata APP2. Both XMP and ISO by default; the lab also builds ISO-only and XMP-only variants to see what iOS reads |
+| 2026-12-08 | Spike results (both phones): HEIC gain maps are grids, so the patch route is the only decode path (rebuild dropped). `<img>` never showed HDR in the app, so the HDR preview uses a WebGPU canvas (≈2 ms per screen-size pass). Writer keeps ISO + XMP (Photos on 14 Pro Max reads either). 12 Pro Max Photos shows HDR only subtly (lower panel headroom), so its chart test is repeated at ~50% brightness |
+| 2026-12-08 | Apple gain map with MakerNote tag 48 missing (Portrait mode) or 0-valued tags: use tag 48 = 0 in Apple's formula (≈1.8 stops when tag 33 < 1), since Photos still shows these photos in HDR. Report marks the source as `makernote-33` |
 | 2026-12-08 | Favicon and apple-touch-icon links now use `%BASE_URL%` (they pointed at the site root and 404'd on Pages; iOS fell back to the manifest icons) |
+| 2026-12-08 | Phase 1b session 2: HEIC rebuild route removed (grid gain maps on both phones); patch route only |
+| 2026-12-08 | Keep HDR export: JPEG only, toggle on by default, shown only when the photo has a gain map. Pipeline: SDR primary (unchanged Phase 1 encode) → EXIF inserted (keep metadata) → gain map resized → grayscale JPEG q90 (mozjpeg, no ICC) → ISO 21496-1 + hdrgm XMP + MPF. If anything in the HDR step fails, the SDR file is still saved and the result card says so |
+| 2026-12-08 | Gain map is decoded and normalised once per photo and cached (~3 MB for 12 MP); shared by the preview and every export |
+| 2026-12-08 | Gain-map resize: area average on the encoded log2 values (as libultrahdr), same fraction of the image as the original map (Apple: half), never upscaled |
+| 2026-12-08 | Written metadata: the photo's own (Apple → log2 form from session 1), `useBaseColorSpace` forced to true (no alternate ICC is carried). Gain maps whose base image is HDR (ISO/Adobe backward direction) are ignored: the photo exports as SDR |
+| 2026-12-08 | Live HDR preview: WebGPU canvas at screen resolution over the viewport (rgba16float, display-p3, extended tone mapping, premultiplied alpha). Each SDR change copies the WebGL2 canvas into a texture (`copyExternalImageToTexture`, ImageBitmap fallback), the shader applies the ISO formula with weight 1 and follows zoom/pan from the viewport. HDR button in the editor bar; offered only with a gain map, WebGPU and an HDR screen; on by default, choice remembered; lost device recreated up to twice; any other failure falls back to SDR with a short notice. Debug overlay shows ms per frame and the copy time |
+| 2026-12-08 | Version 0.4.0 |
 
 ## Changelog
 
@@ -64,6 +73,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-08 | 1b | v0.4.0: Keep HDR export (JPEG, gain map resized with the export, EXIF before assembly), tag-48 fallback (`makernote-33`), live WebGPU HDR preview with HDR button and debug timings, HEIC rebuild route removed, HDR note replaced by HDR toggle/notes in EN and VI |
 | 2026-12-08 | 1b | v0.3.0: gain-map library (`src/hdr/`), HDR lab under App status (debug only), gain map probed at import (logged, not yet used), grayscale JPEG encoder in the worker, favicon path fix |
 | 2026-12-08 | 1 | Phase 1 done: checklist passes on both iPhones (12: smooth with 48 MP; 14 Pro Max: all items); icon and close dialog confirmed |
 | 2026-12-08 | - | Plan: Phase 1b HDR export added (10 phases, ~16–21 sessions) |
@@ -85,6 +95,11 @@ Newest first. One line per change, with the phase.
 - Pipeline fidelity (headless Chrome, 12 MP detailed test image, no edits, colour-managed comparison): PNG 53 dB, JPEG q100 45 dB, AVIF q90 43 dB (was 41), WebP q90 39 dB (was 38); mean colour shift about 0. The render pipeline does not lose brightness; visible loss on iPhone comes from HDR being dropped and from compression.
 - Precache grew to ~4.7 MB (AVIF encoder WASM 3.5 MB) so export works offline; ~4.95 MB with the mozjpeg WASM (250 KB) for gain maps.
 - HDR lab test images (`public/hdr-test/`) are not precached, so the display test needs a connection.
+- Precache is ~5.2 MB (v0.4.0).
+- HDR preview uses weight 1: browsers do not report the screen's current HDR headroom, so highlights above it clip, where Photos scales the gain down smoothly. The preview can look slightly harsher than Photos in the brightest areas; the exported file is unaffected.
+- HDR preview cost per frame on iPhone is not yet measured. In headless Chrome (software GPU) the WebGL→WebGPU copy is a CPU readback (~1 s), so it says nothing about Safari. If the phones show a slow copy, the fallback is to run the colour pass in WebGPU directly or copy only on slider release.
+- Size estimate ignores the gain map (adds about 1–2% to a 12 MP JPEG).
+- HDR preview samples the working image without mipmaps; at fit zoom it may alias slightly more than the SDR canvas.
 
 ## Test results
 
@@ -106,19 +121,44 @@ Test files: a real iPhone HDR HEIC (12 MP, Apple gain map 2016×1512, irot 270°
 
 Not testable here: Safari's HEIC decode of either route, iOS Photos HDR display, WebGPU HDR canvas (headless Chrome has no GPU adapter).
 
-### Phase 1b spike – iPhone 12 and iPhone 14 Pro Max
+### Phase 1b session 2 – cloud workspace (headless Chrome, libultrahdr 2.0.2), v0.4.0, 2026-12-08
 
-| Check | iPhone 12 | 14 Pro Max |
+Inputs: synthetic Apple-format gain-map JPEGs built for the test (primary + MPF + gain map with Apple `HDRGainMap` XMP): A 4032×3024 headroom 4.0 (XMP); B 3088×2316 with MakerNote tag 33 only (Portrait case); C 4032×3024 with EXIF orientation 6; D plain JPEG without a gain map. Exports made by the app's own modules in headless Chrome, decoded by libultrahdr (`-o 0 -O 4` linear HDR and `-o 3 -O 3` SDR).
+
+| Check | Result |
+| --- | --- |
+| libultrahdr reads every export (probe + HDR + SDR decode), incl. keep-metadata + HDR | Pass (A at original, 2048 with exposure +30, 1080 with EXIF; B; C) |
+| Metadata read back by libultrahdr | A: boost 1–4; B: 1–3.4822 (= 2^1.8, tag-48 fallback); C: 1–3 |
+| Gain-map size follows the export | 4032 → 2016×1512, 2048 → 1024×768, 1080 → 540×405, C upright 1512×2016 |
+| Stored gain map vs ideal Apple ratio (at map resolution) | Max 0.025 stop (8-bit log2 rounding 0.004 + JPEG q90 0.024) |
+| Reconstructed HDR (libultrahdr) vs source, full resolution, pixels with SDR > 0.02 | Median 0.006, p99 0.03, max 0.08–0.13 stop. On pixels with SDR > 0.15: median 0.005, p99 ≤ 0.021, max 0.07–0.08 unedited (0.11 for the 2048 export with exposure +30). Max errors follow the reference's own 8-bit SDR rounding and resampling, not the map. Target < 0.1 stop: met at median/p99, borderline on isolated pixels |
+| Colour edits keep the gain (HDR = edited SDR × original gain) | Pass (2048 export with exposure +30, saturation +20: same error as unedited) |
+| Keep metadata + HDR: EXIF orientation 1, GPS kept, ICC kept, MPF valid | Pass |
+| No gain map: HDR on and off give byte-identical files, no MPF | Pass |
+| WebP export of a gain-map photo: SDR, HDR toggle replaced by the JPEG-only note | Pass |
+| HDR adds (desktop, 12 MP original) | +0.13 s with the map cached, +0.31 s on the first export (decode + normalise) |
+| Editor UI, 428 pt EN and 390 pt VI: HDR button, toggle, notes, result card not clipped | Pass |
+| WebGPU preview in headless Chrome (SwiftShader): creates, aligns with the image, follows zoom/pan | Pass; timing not meaningful (software readback ~1 s/frame) |
+
+### Phase 1b spike – iPhone 12 Pro Max and iPhone 14 Pro Max, v0.3.0–0.3.1, 2026-12-08
+
+Both on iOS 18.7, Safari tab and home-screen app. Screen 428×926 pt reports as iPhone 12 Pro Max (6 GB RAM), so the app picks the 2560 px working size on both phones.
+
+| Check | 12 Pro Max | 14 Pro Max |
 | --- | --- | --- |
-| HEIC from Photos arrives as HEIC (not converted to JPEG) | | |
-| Gain-map kind in HEIC (Apple / ISO) and in JPEG (camera set to Most Compatible) | | |
-| HEIC gain map decodes: patch route / rebuild route | | |
-| Gain map aspect matches the photo (orientation correct) | | |
-| A. libultrahdr reference: HDR in app / in Photos | | |
-| B. Ours ISO + XMP: HDR in app / in Photos | | |
-| C. Ours ISO only: HDR in app / in Photos | | |
-| D. Ours XMP only: HDR in app / in Photos | | |
-| WebGPU HDR canvas: configured, squares brighter, ms per screen-size pass | | |
+| Photo Library picker passes HEIC as-is | No: converted to JPEG, Apple gain map kept in the JPEG (MPF) | Same |
+| HEIC via Files arrives as HEIC | Yes | Yes |
+| Gain-map kind | Apple legacy only (no ISO tmap) | Apple legacy only |
+| Gain-map item | Grid, 1512×1512 for 3024² photos | Grid, 2016×1512 for 12 MP |
+| HEIC decode: patch route | Pass (all) | Pass (all) |
+| HEIC decode: rebuild route | Not possible (grid) | Not possible (grid) |
+| Orientation / aspect of decoded map | Pass | Pass (irot 0 and 3) |
+| Headroom source | XMP on newer shots, MakerNote agrees | MakerNote (XMP v1 has no headroom) |
+| Apple gain map present but MakerNote tag 48 missing, so skipped | 13 Portrait-mode shots (3088×2316 with mattes) | 1 (IMG_6574) |
+| Charts A–D HDR in `<img>` (Safari tab and home-screen app) | No | No |
+| Charts A–D HDR in Photos | No (not even reference A) | Yes, all four (ISO only and XMP only both work) |
+| WebGPU canvas, extended tone mapping, squares brighter | Yes | Yes |
+| Screen-size HDR display pass (GPU only, no copy) | 2 ms median, p90 3–5 ms | 1–2 ms median, p90 2 ms |
 
 Record the checklist run per phase and device here (pass/fail, date, notes).
 
@@ -155,6 +195,27 @@ All checklist items pass (reported by user). JPEG and PNG exports show the Displ
 ### Phase 1 – iPhone 12, v0.2.0, 2026-12-08
 
 Works smoothly, including a 48 MP photo (reported by user). On 14 Pro Max the close confirmation did not appear while it did on iPhone 12; replaced by an in-app dialog in v0.2.1.
+
+### Phase 1b – iPhone 12 Pro Max and iPhone 14 Pro Max (v0.4.0, to fill in)
+
+Turn debug on (tap the version 5 times) to see the HDR timing overlay and `[export]` / `[hdr]` lines in eruda.
+
+| Check | 12 Pro Max | 14 Pro Max |
+| --- | --- | --- |
+| HDR button shows for HDR photos (HEIC from Files, JPEG from Photos), not for SDR photos | | |
+| Preview: bright areas glow like in Photos; turning HDR off dims them; Compare still works | | |
+| Preview follows pinch zoom / pan without visible lag or misalignment | | |
+| Overlay while dragging Brightness: ms/frame, copy ms, p90 (note the numbers) | | |
+| Preview after leaving the app and coming back (device lost → recreated) | | |
+| Export JPEG Original with Keep HDR: shows HDR in Photos (12 Pro Max: judge at ~50% brightness against its own HDR photos) | | |
+| Same at 2K and 1080 px; result card shows the gain-map size | | |
+| Keep HDR + keep metadata (JPEG from Photos): HDR in Photos and location shown | | |
+| Portrait-mode photo (no tag 48): exports with HDR | | |
+| Keep HDR off, or WebP/AVIF/PNG: no HDR, correct note shown | | |
+| "+x s" on the result card for a 12 MP photo (target < 1.5 s) | | |
+| SDR photo export unchanged | | |
+| 10 HDR photos from both phones (count passing / total) | | |
+| EN/VI: new texts not clipped; light/dark | | |
 
 ### Phase 1 – iPhone 12 and iPhone 14 Pro Max
 

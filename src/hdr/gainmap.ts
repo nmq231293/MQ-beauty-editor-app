@@ -1,7 +1,7 @@
 // Gain-map probe (HEIC and JPEG), decode with the browser's own decoders, and
 // normalisation to the internal form (8-bit log2 gain + ISO metadata).
 import { cstring, u16, u32 } from './bytes';
-import { itemData, itemProps, parseHeif, rebuildSingleItemHeif, refsFrom, refsTo, type Heif, type ItemProps } from './heif';
+import { itemData, itemProps, parseHeif, refsFrom, refsTo, type Heif, type ItemProps } from './heif';
 import { isJpeg, readExifTiff, readIso, readMpf, readXmp, segments } from './jpeg';
 import {
   appleHeadroom,
@@ -25,9 +25,9 @@ export interface GainMapInfo {
   height: number;
   /** Metadata of the normalised map (Apple maps are converted to this form on decode). */
   metadata: GainMapMetadata;
-  /** Apple linear headroom and where it came from. */
+  /** Apple linear headroom and where it came from ('makernote-33': tag 48 missing, taken as 0). */
   appleHeadroom: number | null;
-  headroomSource: 'xmp' | 'makernote' | null;
+  headroomSource: HeadroomSource;
   /** EXIF orientation still to apply after the browser decoded the gain map (1 = none). */
   extraOrientation: number;
   heic?: {
@@ -42,6 +42,17 @@ export interface GainMapInfo {
     auxlOffsets: number[];
   };
   jpeg?: { offset: number; size: number };
+}
+
+export type HeadroomSource = 'xmp' | 'makernote' | 'makernote-33' | null;
+
+/**
+ * Apple headroom from MakerNote 33/48. Portrait-mode shots carry no tag 48 but Photos
+ * still shows them in HDR, so a missing tag 48 counts as 0 (decision 2026-12-08).
+ */
+function makerNoteHeadroom(exif: { apple33: number | null; apple48: number | null } | null): { headroom: number; src: HeadroomSource } | null {
+  if (exif?.apple33 == null) return null;
+  return { headroom: appleHeadroom(exif.apple33, exif.apple48 ?? 0), src: exif.apple48 != null ? 'makernote' : 'makernote-33' };
 }
 
 export interface ProbeResult {
@@ -114,7 +125,8 @@ function probeHeic(b: Uint8Array): ProbeResult {
     const data = itemData(b, h, tmap.id);
     const iso = data && data.length > 1 && data[0] === 0 ? parseIsoMetadata(data.subarray(1)) : null;
     report.tmap = { id: tmap.id, inputs, metadata: iso ?? 'unparsed' };
-    if (iso && inputs.length === 2) {
+    if (iso?.backwardDirection) report.skipped = 'ISO base image is HDR (backward direction): not supported';
+    else if (iso && inputs.length === 2) {
       gmId = inputs[1];
       kind = 'iso';
       metadata = iso;
@@ -122,25 +134,27 @@ function probeHeic(b: Uint8Array): ProbeResult {
   }
 
   let headroom: number | null = null;
-  let headroomSource: GainMapInfo['headroomSource'] = null;
+  let headroomSource: HeadroomSource = null;
   const appleId = [...h.items.keys()].find(
     (id) => itemProps(b, h, id).auxType === APPLE_AUX && refsFrom(h, 'auxl', id).includes(h.primaryId),
   );
   if (appleId) {
     const xmp = heicXmpFor(b, h, appleId);
     const ax = xmp ? parseAppleGainMapXmp(xmp) : null;
+    const mn = makerNoteHeadroom(exif);
     if (ax?.headroom) {
       headroom = ax.headroom;
       headroomSource = 'xmp';
-    } else if (exif?.apple33 != null && exif.apple48 != null) {
-      headroom = appleHeadroom(exif.apple33, exif.apple48);
-      headroomSource = 'makernote';
+    } else if (mn) {
+      headroom = mn.headroom;
+      headroomSource = mn.src;
     }
     report.apple = {
       id: appleId,
       xmpVersion: ax?.version ?? null,
       xmpHeadroom: ax?.headroom ?? null,
-      makerHeadroom: exif?.apple33 != null && exif.apple48 != null ? appleHeadroom(exif.apple33, exif.apple48) : null,
+      makerHeadroom: mn?.headroom ?? null,
+      makerSource: mn?.src ?? null,
     };
     if (!kind && headroom && headroom > 1) {
       gmId = appleId;
@@ -220,7 +234,7 @@ function probeJpeg(b: Uint8Array): ProbeResult {
     size: number;
     orientation: number;
     headroom: number | null;
-    src: GainMapInfo['headroomSource'];
+    src: HeadroomSource;
   }
   const images: unknown[] = [];
   let best = null as Candidate | null;
@@ -244,14 +258,17 @@ function probeJpeg(b: Uint8Array): ProbeResult {
     images.push({ offset: m.offset, size, xmp: xmp ? xmpNamespaces(xmp) : 'none', iso: iso ?? (isoBytes ? 'unparsed' : 'none'), adobe: adobe ?? 'none', apple: apple ?? 'none', orientation });
 
     let cand: Candidate | null = null;
-    if (iso) cand = { kind: 'iso', metadata: iso, offset: m.offset, size: m.size, orientation, headroom: null, src: null };
+    const forward = iso ?? adobe;
+    if (forward?.backwardDirection) report.skipped = 'base image is HDR (backward direction): not supported';
+    else if (iso) cand = { kind: 'iso', metadata: iso, offset: m.offset, size: m.size, orientation, headroom: null, src: null };
     else if (adobe) cand = { kind: 'adobe', metadata: adobe, offset: m.offset, size: m.size, orientation, headroom: null, src: null };
     else if (apple) {
       let headroom = apple.headroom;
-      let src: GainMapInfo['headroomSource'] = headroom ? 'xmp' : null;
-      if (!headroom && exif?.apple33 != null && exif.apple48 != null) {
-        headroom = appleHeadroom(exif.apple33, exif.apple48);
-        src = 'makernote';
+      let src: HeadroomSource = headroom ? 'xmp' : null;
+      const mn = headroom ? null : makerNoteHeadroom(exif);
+      if (mn) {
+        headroom = mn.headroom;
+        src = mn.src;
       }
       if (headroom && headroom > 1) cand = { kind: 'apple', metadata: appleToIsoMetadata(headroom), offset: m.offset, size: m.size, orientation, headroom, src };
     }
@@ -307,7 +324,7 @@ export function probeGainMap(b: Uint8Array): ProbeResult {
 
 // ---- decode ----
 
-export type DecodeMethod = 'jpeg' | 'patch' | 'rebuild';
+export type DecodeMethod = 'jpeg' | 'patch';
 
 /**
  * HEIC: the same file with pitm pointing at the gain-map item, its hidden flag cleared
@@ -330,14 +347,6 @@ function patchedHeic(file: Blob, info: GainMapInfo): Blob {
   }
   parts.push(file.slice(pos));
   return new Blob(parts, { type: 'image/heic' });
-}
-
-async function rebuiltHeic(file: Blob, info: GainMapInfo): Promise<Blob> {
-  const b = new Uint8Array(await file.arrayBuffer());
-  const h = parseHeif(b);
-  const out = h ? rebuildSingleItemHeif(b, h, info.heic!.gainMapId) : null;
-  if (!out) throw new Error('rebuild not possible (grid or missing data)');
-  return new Blob([out as BlobPart], { type: 'image/heic' });
 }
 
 function loadImage(blob: Blob): Promise<HTMLImageElement> {
@@ -383,15 +392,11 @@ export interface DecodedGainMap {
   ms: number;
 }
 
-export async function decodeGainMap(file: Blob, info: GainMapInfo, method?: DecodeMethod): Promise<DecodedGainMap> {
+/** HEIC gain maps on iPhone are grid items, so the patch route is the only one (spike, 2026-12-08). */
+export async function decodeGainMap(file: Blob, info: GainMapInfo): Promise<DecodedGainMap> {
   const t0 = performance.now();
-  const m: DecodeMethod = info.container === 'jpeg' ? 'jpeg' : method ?? 'patch';
-  const blob =
-    m === 'jpeg'
-      ? file.slice(info.jpeg!.offset, info.jpeg!.offset + info.jpeg!.size, 'image/jpeg')
-      : m === 'patch'
-        ? patchedHeic(file, info)
-        : await rebuiltHeic(file, info);
+  const m: DecodeMethod = info.container === 'jpeg' ? 'jpeg' : 'patch';
+  const blob = m === 'jpeg' ? file.slice(info.jpeg!.offset, info.jpeg!.offset + info.jpeg!.size, 'image/jpeg') : patchedHeic(file, info);
   const img = await loadImage(blob);
   try {
     const canvas = drawOriented(img, img.naturalWidth, img.naturalHeight, info.extraOrientation);
@@ -432,4 +437,61 @@ export function toInternal(decoded: HTMLCanvasElement, info: GainMapInfo): Inter
     }
   }
   return { width, height, channels, data, metadata: info.metadata };
+}
+
+/**
+ * Area-average resize of a gain map (downscale only; the target is clamped to the
+ * source size). Works on the encoded values, as libultrahdr does.
+ */
+export function resizeGainMap(src: InternalGainMap, width: number, height: number): InternalGainMap {
+  const tw = Math.max(1, Math.min(src.width, Math.round(width)));
+  const th = Math.max(1, Math.min(src.height, Math.round(height)));
+  if (tw === src.width && th === src.height) return src;
+  const ch = src.channels;
+  const tmp = new Float32Array(tw * src.height * ch);
+  const hx = contributions(src.width, tw);
+  for (let y = 0; y < src.height; y++) {
+    const row = y * src.width * ch;
+    for (let x = 0; x < tw; x++) {
+      for (let c = 0; c < ch; c++) {
+        let acc = 0;
+        for (let k = hx.start[x]; k < hx.start[x + 1]; k++) acc += src.data[row + hx.index[k] * ch + c] * hx.weight[k];
+        tmp[(y * tw + x) * ch + c] = acc;
+      }
+    }
+  }
+  const out = new Uint8Array(tw * th * ch);
+  const hy = contributions(src.height, th);
+  for (let y = 0; y < th; y++) {
+    for (let x = 0; x < tw; x++) {
+      for (let c = 0; c < ch; c++) {
+        let acc = 0;
+        for (let k = hy.start[y]; k < hy.start[y + 1]; k++) acc += tmp[(hy.index[k] * tw + x) * ch + c] * hy.weight[k];
+        out[(y * tw + x) * ch + c] = Math.round(acc);
+      }
+    }
+  }
+  return { ...src, width: tw, height: th, data: out };
+}
+
+/** Box-filter taps for each output sample (fractional coverage, weights sum to 1). */
+function contributions(srcLen: number, dstLen: number) {
+  const scale = srcLen / dstLen;
+  const start = new Int32Array(dstLen + 1);
+  const index: number[] = [];
+  const weight: number[] = [];
+  for (let i = 0; i < dstLen; i++) {
+    start[i] = index.length;
+    const a = i * scale;
+    const b = Math.min(srcLen, (i + 1) * scale);
+    for (let s = Math.floor(a); s < Math.ceil(b); s++) {
+      const w = Math.min(b, s + 1) - Math.max(a, s);
+      if (w > 1e-6) {
+        index.push(s);
+        weight.push(w / (b - a));
+      }
+    }
+  }
+  start[dstLen] = index.length;
+  return { start, index: Int32Array.from(index), weight: Float32Array.from(weight) };
 }
