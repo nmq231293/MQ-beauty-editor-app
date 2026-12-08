@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from 'react';
-import type { ViewState } from '../hdr/preview';
+import type { ViewState } from '../gpu/display';
 
 export interface ViewportHandle {
   canvas: HTMLCanvasElement | null;
@@ -8,13 +8,25 @@ export interface ViewportHandle {
   getView: () => ViewState | null;
 }
 
+/** One-finger drawing on the photo (liquify). Points are in working-image px. */
+export interface BrushHandlers {
+  /** Brush radius in CSS px, for the ring under the finger. */
+  ringRadius: (view: ViewState) => number;
+  start: (x: number, y: number, view: ViewState) => void;
+  move: (x: number, y: number) => void;
+  end: () => void;
+  /** A second finger came down: undo the stroke in progress. */
+  cancel: () => void;
+}
+
 interface Props {
   imageWidth: number;
   imageHeight: number;
   ref?: Ref<ViewportHandle>;
-  /** Called in the animation frame that applies a new zoom/pan (used by the HDR preview). */
+  /** Called in the animation frame that applies a new zoom/pan; the renderer draws there. */
   onView?: (v: ViewState) => void;
-  /** Overlays drawn above the canvas, filling the box (no pointer events). */
+  /** When set, one finger draws and two fingers zoom/pan. */
+  brush?: BrushHandlers | null;
   children?: ReactNode;
 }
 
@@ -27,18 +39,24 @@ interface View {
 const DOUBLE_TAP_MS = 300;
 const MAX_ZOOM_DEVICE_PX = 4; // max: 1 image px = 4 device px
 
-/** Pinch-zoom / pan stage for the render canvas. Transforms are written straight to the DOM. */
-export function Viewport({ imageWidth, imageHeight, ref, onView, children }: Props) {
+/** Pinch-zoom / pan stage. The WebGPU canvas fills the box; zoom/pan are applied in the shader. */
+export function Viewport({ imageWidth, imageHeight, ref, onView, brush, children }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ringRef = useRef<HTMLDivElement>(null);
   const view = useRef<View>({ s: 1, tx: 0, ty: 0 });
   const fitScale = useRef(1);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ dist: number; cx: number; cy: number } | null>(null);
   const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
+  /** Brush mode: a stroke is in progress / the gesture became a pinch (no drawing until all fingers lift). */
+  const stroke = useRef(false);
+  const gestureLock = useRef(false);
   const raf = useRef(0);
   const onViewRef = useRef(onView);
   onViewRef.current = onView;
+  const brushRef = useRef(brush);
+  brushRef.current = brush;
 
   const getView = useCallback((): ViewState | null => {
     const box = boxRef.current;
@@ -49,10 +67,6 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, children }: Pro
   const apply = useCallback(() => {
     cancelAnimationFrame(raf.current);
     raf.current = requestAnimationFrame(() => {
-      const c = canvasRef.current;
-      if (!c) return;
-      const { s, tx, ty } = view.current;
-      c.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${s})`;
       const v = getView();
       if (v) onViewRef.current?.(v);
     });
@@ -107,9 +121,40 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, children }: Pro
     return () => ro.disconnect();
   }, [fit]);
 
+  // Leaving brush mode mid-stroke (tab switch) ends the stroke.
+  useEffect(() => {
+    if (brush) return;
+    if (stroke.current) {
+      stroke.current = false;
+      brushRef.current?.end();
+    }
+    showRing(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [brush]);
+
   const local = (e: { clientX: number; clientY: number }) => {
     const r = boxRef.current!.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  const toImage = (p: { x: number; y: number }) => {
+    const v = view.current;
+    return { x: (p.x - v.tx) / v.s, y: (p.y - v.ty) / v.s };
+  };
+
+  const showRing = (p: { x: number; y: number } | null) => {
+    const ring = ringRef.current;
+    const b = brushRef.current;
+    const v = getView();
+    if (!ring) return;
+    if (!p || !b || !v) {
+      ring.style.display = 'none';
+      return;
+    }
+    const r = b.ringRadius(v);
+    ring.style.display = 'block';
+    ring.style.width = ring.style.height = `${2 * r}px`;
+    ring.style.transform = `translate3d(${p.x - r}px, ${p.y - r}px, 0)`;
   };
 
   const pinchState = () => {
@@ -121,8 +166,29 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, children }: Pro
     boxRef.current?.setPointerCapture(e.pointerId);
     const p = local(e);
     pointers.current.set(e.pointerId, p);
-    if (pointers.current.size === 2) pinch.current = pinchState();
+    const b = brushRef.current;
 
+    if (b) {
+      if (pointers.current.size === 1 && !gestureLock.current) {
+        const v = getView();
+        if (!v) return;
+        const ip = toImage(p);
+        stroke.current = true;
+        b.start(ip.x, ip.y, v);
+        showRing(p);
+      } else if (pointers.current.size >= 2) {
+        if (stroke.current) {
+          stroke.current = false;
+          b.cancel();
+        }
+        gestureLock.current = true;
+        showRing(null);
+        if (pointers.current.size === 2) pinch.current = pinchState();
+      }
+      return;
+    }
+
+    if (pointers.current.size === 2) pinch.current = pinchState();
     if (pointers.current.size === 1) {
       const now = performance.now();
       const lt = lastTap.current;
@@ -144,6 +210,14 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, children }: Pro
     pointers.current.set(e.pointerId, p);
 
     if (pointers.current.size === 1) {
+      if (brushRef.current) {
+        if (stroke.current) {
+          const ip = toImage(p);
+          brushRef.current.move(ip.x, ip.y);
+          showRing(p);
+        }
+        return; // in brush mode one finger never pans
+      }
       view.current.tx += p.x - prev.x;
       view.current.ty += p.y - prev.y;
       clamp();
@@ -163,6 +237,14 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, children }: Pro
     pointers.current.delete(e.pointerId);
     if (pointers.current.size < 2) pinch.current = null;
     if (pointers.current.size === 2) pinch.current = pinchState();
+    if (pointers.current.size === 0) {
+      gestureLock.current = false;
+      if (stroke.current) {
+        stroke.current = false;
+        brushRef.current?.end();
+      }
+      showRing(null);
+    }
   };
 
   const onWheel = (e: React.WheelEvent) => {
@@ -173,14 +255,15 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, children }: Pro
   return (
     <div
       ref={boxRef}
-      className="viewport"
+      className={`viewport${brush ? ' brush' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
       onWheel={onWheel}
     >
-      <canvas ref={canvasRef} className="viewport-canvas" style={{ width: imageWidth, height: imageHeight }} />
+      <canvas ref={canvasRef} className="viewport-canvas" />
+      <div ref={ringRef} className="brush-ring" />
       {children}
     </div>
   );

@@ -688,3 +688,29 @@ svg { flex-shrink: 0; }
 .lab-chart { display: block; width: 100%; height: auto; border-radius: 10px; margin: 8px 0; background: #000; }
 .lab-pre { font-size: 0.68rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; user-select: text; -webkit-user-select: text; }
 .title svg { vertical-align: -3px; }
+
+/* Phase 2: liquify brush */
+.viewport-canvas { inset: 0; width: 100%; height: 100%; transform: none; box-shadow: none; will-change: auto; }
+.brush-ring {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: none;
+  border-radius: 50%;
+  border: 1.5px solid rgb(255 255 255 / 0.9);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), inset 0 0 0 1px rgb(0 0 0 / 0.25);
+  pointer-events: none;
+  will-change: transform;
+}
+.brush-ring.preview {
+  display: block;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.slider-pair { display: grid; grid-template-columns: 1fr 1fr; }
+.panel.tight .slider-pair .slider { padding: 0 8px 0 16px; }
+.panel.tight .slider-pair .slider + .slider { padding: 0 16px 0 8px; }
+.panel-hint { margin: 0; padding: 0 16px; }
+.debug-box { display: flex; flex-direction: column; gap: 8px; border-top: 1px dashed var(--border); padding-top: 8px; }
+.debug-box > p { margin: 0; padding: 0 16px; }

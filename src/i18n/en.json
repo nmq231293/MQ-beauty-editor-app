@@ -38,7 +38,6 @@
   "import.error.not-image": "That file is not an image.",
   "tabs.adjust": "Adjust",
   "soon.face": "Face tools (slim, eyes, nose, lips, blush) are coming soon.",
-  "soon.body": "Body and posture tools are coming soon.",
   "soon.hair": "Hair colour and styling tools are coming soon.",
   "editor.close": "Close photo",
   "editor.undo": "Undo",
@@ -144,5 +143,18 @@
   "editor.hdr": "HDR",
   "editor.hdrToggle": "Show HDR brightness while editing",
   "editor.hdrFailed": "HDR preview is not available on this device. Exports still keep HDR.",
-  "editor.hdrStats": "HDR {ms} ms/frame (copy {copy} ms, p90 {p90} ms, {path})"
+  "editor.renderStats": "{fps} fps · {ms} ms/frame (p90 {p90}) · dab {dab} ms",
+  "editor.noWebGpu": "this browser has no WebGPU. Use Safari on iOS 26 or later, or a recent Chrome.",
+  "liquify.push": "Push",
+  "liquify.bloat": "Enlarge",
+  "liquify.pinch": "Shrink",
+  "liquify.restore": "Restore",
+  "liquify.reset": "Reset",
+  "liquify.resetHint": "Remove all reshape strokes",
+  "liquify.size": "Size",
+  "liquify.strength": "Strength",
+  "liquify.hint": "Reshape by hand: draw on the photo with one finger. Two fingers zoom and move. Automatic body tools come later.",
+  "liquify.testTitle": "Stacking test (debug): stand-ins for the face and body layers",
+  "liquify.testBulge": "Test bulge (face layer)",
+  "liquify.testSqueeze": "Test squeeze (body layer)"
 }

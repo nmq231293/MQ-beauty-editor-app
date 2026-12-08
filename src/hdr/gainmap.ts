@@ -242,7 +242,11 @@ function probeJpeg(b: Uint8Array): ProbeResult {
   let best = null as Candidate | null;
   const rank = { iso: 3, adobe: 2, apple: 1 } as const;
 
-  for (const m of mpf.slice(1)) {
+  for (const listed of mpf.slice(1)) {
+    // Apps that add a segment after MPF (iOS Photos adds a Photoshop APP13 on export)
+    // leave the listed offset stale: look for the image's SOI near it.
+    const m = isJpeg(b, listed.offset) ? listed : { ...listed, offset: findSoiNear(b, listed.offset) };
+    if (m.offset !== listed.offset) images.push({ offset: listed.offset, relocatedTo: m.offset });
     const end = m.offset + m.size;
     if (end > b.length || !isJpeg(b, m.offset)) {
       images.push({ offset: m.offset, error: 'out of range or not JPEG' });
@@ -314,6 +318,15 @@ function xmpNamespaces(xmp: string): string[] {
 }
 
 /** Find the gain map in a HEIC/HEIF or JPEG file. Never throws. */
+/** Closest JPEG SOI to `at` within a few KB before and 64 KB after, or -1. */
+function findSoiNear(b: Uint8Array, at: number): number {
+  let best = -1;
+  for (let i = Math.max(0, at - 4096), e = Math.min(b.length - 3, at + 65536); i <= e; i++) {
+    if (b[i] === 0xff && b[i + 1] === 0xd8 && b[i + 2] === 0xff && (best < 0 || Math.abs(i - at) < Math.abs(best - at))) best = i;
+  }
+  return best;
+}
+
 export function probeGainMap(b: Uint8Array): ProbeResult {
   try {
     if (isJpeg(b)) return probeJpeg(b);

@@ -4,10 +4,11 @@ import type { EditState } from './editState';
 import { hasColorProfile, insertJpegExif } from './exif';
 import { fitLongSide, maxExportLongSide } from './limits';
 import type { Photo } from './photo';
-import { Renderer } from './renderer';
 import type { EncodeRequest, EncodeResponse, WorkerFormat } from '../workers/encode.worker';
 import { attachGainMap } from '../hdr/hdrJpeg';
 import { getPhotoGainMap } from '../hdr/source';
+import { hasWarp, renderEdited, warpGainMap } from '../gpu/offscreen';
+import type { WarpEngine } from '../warp/engine';
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'avif';
 export type SizePreset = 'original' | '3840' | '2048' | '1080' | 'custom';
@@ -159,26 +160,12 @@ async function encodeCanvas(rendered: HTMLCanvasElement, format: ExportFormat, q
   return { bytes, colorProfile: false };
 }
 
-/** Render `source` through the edit pipeline into a new canvas (GPU memory freed afterwards). */
-function renderWithEdit(source: HTMLCanvasElement, edit: EditState): HTMLCanvasElement {
-  const glCanvas = createCanvas(source.width, source.height);
-  const r = new Renderer(glCanvas, { preserveDrawingBuffer: true, output: 'raw' });
-  try {
-    r.setSource(source);
-    r.render(edit);
-    // Raw readback: Safari's WebGL canvas colour handling never touches export pixels.
-    return r.readToCanvas();
-  } finally {
-    r.dispose();
-    freeCanvas(glCanvas);
-  }
-}
-
 export type ExportStage = 'decode' | 'render' | 'encode' | 'hdr';
 
 export async function exportPhoto(
   photo: Photo,
   edit: EditState,
+  warp: WarpEngine,
   opts: ExportOptions,
   onStage?: (s: ExportStage) => void,
 ): Promise<ExportResult> {
@@ -194,9 +181,11 @@ export async function exportPhoto(
       : await decodeToCanvas(photo.file, opts.longSide);
 
   onStage?.('render');
+  const layers = warp.layersFor(edit);
   let rendered: HTMLCanvasElement;
   try {
-    rendered = renderWithEdit(source, edit);
+    // Raw upload and readback: no browser colour conversion touches export pixels.
+    rendered = await renderEdited(source, edit, layers, true);
   } finally {
     freeCanvas(source);
   }
@@ -224,7 +213,9 @@ export async function exportPhoto(
     try {
       const gm = await getPhotoGainMap(photo);
       if (!gm) throw new Error('gain map could not be decoded');
-      const r = await attachGainMap(bytes, gm, { width, height }, photo);
+      // The gain map follows the geometry (same warp field), not the colour edits.
+      const transform = hasWarp(layers) ? (m: typeof gm) => warpGainMap(m, layers) : undefined;
+      const r = await attachGainMap(bytes, gm, { width, height }, photo, transform);
       bytes = r.bytes;
       hdr = { gainMapWidth: r.gainMapWidth, gainMapHeight: r.gainMapHeight, gainMapBytes: r.gainMapBytes, ms: performance.now() - tHdr };
     } catch (err) {
@@ -250,19 +241,25 @@ export async function exportPhoto(
 }
 
 /**
- * Approximate file size: encode a small copy of the current render and scale by
- * pixel count. Downscaled images hold more detail per pixel, so this tends to
- * overestimate large exports.
+ * Approximate file size: render and encode a small copy and scale by pixel count.
+ * Downscaled images hold more detail per pixel, so this tends to overestimate large exports.
  */
-export async function estimateSize(display: HTMLCanvasElement, photo: Photo, opts: ExportOptions): Promise<number> {
+export async function estimateSize(photo: Photo, edit: EditState, warp: WarpEngine, opts: ExportOptions): Promise<number> {
   const SAMPLE = 640;
-  const src = fitLongSide(display.width, display.height, SAMPLE);
-  const sample = downscaleTo(display, display.width, display.height, src.width, src.height);
+  const w = photo.working;
+  const src = fitLongSide(w.width, w.height, SAMPLE);
+  const sample = downscaleTo(w, w.width, w.height, src.width, src.height);
+  let rendered: HTMLCanvasElement;
   try {
-    const { bytes } = await encodeCanvas(sample, opts.format, opts.quality);
+    rendered = await renderEdited(sample, edit, warp.layersFor(edit), true);
+  } finally {
+    freeCanvas(sample);
+  }
+  try {
+    const { bytes } = await encodeCanvas(rendered, opts.format, opts.quality);
     const target = fitLongSide(photo.width, photo.height, opts.longSide);
     return Math.round(bytes.length * ((target.width * target.height) / (src.width * src.height)));
   } finally {
-    freeCanvas(sample);
+    freeCanvas(rendered);
   }
 }

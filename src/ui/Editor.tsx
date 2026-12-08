@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Columns2,
   Download,
@@ -17,24 +17,39 @@ import {
 import { useI18n, type MessageKey } from '../i18n';
 import { isDebugEnabled } from '../debug/eruda';
 import { useTheme } from '../theme';
-import { isNeutral, NEUTRAL_EDIT } from '../editor/editState';
+import { isNeutral } from '../editor/editState';
 import type { Photo } from '../editor/photo';
-import { Renderer } from '../editor/renderer';
 import { useHistory } from '../editor/useHistory';
+import type { Display } from '../gpu/display';
+import { WarpEngine } from '../warp/engine';
+import type { LiquifyStroke } from '../warp/liquify';
 import { AdjustPanel } from './AdjustPanel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ExportPanel } from './ExportPanel';
+import { LiquifyPanel } from './LiquifyPanel';
 import { Viewport, type ViewportHandle } from './Viewport';
-import { useHdrPreview } from './useHdrPreview';
+import { useDisplay } from './useDisplay';
+import { ringRadiusCss, useLiquifyBrush, type BrushSettings } from './useLiquifyBrush';
 
 type Tab = 'adjust' | 'face' | 'body' | 'hair' | 'export';
 const TABS: { id: Tab; label: MessageKey; icon: LucideIcon; soon?: MessageKey }[] = [
   { id: 'adjust', label: 'tabs.adjust', icon: SlidersHorizontal },
   { id: 'face', label: 'tabs.face', icon: Smile, soon: 'soon.face' },
-  { id: 'body', label: 'tabs.body', icon: PersonStanding, soon: 'soon.body' },
+  { id: 'body', label: 'tabs.body', icon: PersonStanding },
   { id: 'hair', label: 'tabs.hair', icon: Scissors, soon: 'soon.hair' },
   { id: 'export', label: 'tabs.export', icon: Download },
 ];
+
+const BRUSH_KEY = 'be.brush';
+
+function loadBrush(): BrushSettings {
+  const d: BrushSettings = { tool: 'push', size: 40, strength: 50 };
+  try {
+    return { ...d, ...JSON.parse(localStorage.getItem(BRUSH_KEY) ?? '{}') };
+  } catch {
+    return d;
+  }
+}
 
 interface Props {
   photo: Photo;
@@ -46,53 +61,67 @@ export function Editor({ photo, onClose }: Props) {
   const { resolved, toggleDark } = useTheme();
   const history = useHistory();
   const viewport = useRef<ViewportHandle>(null);
-  const renderer = useRef<Renderer | null>(null);
   const [tab, setTab] = useState<Tab>('adjust');
   const [comparing, setComparing] = useState(false);
-  const [glError, setGlError] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
   const [debug] = useState(isDebugEnabled);
-  const hdr = useHdrPreview(
+  const [brush, setBrush] = useState<BrushSettings>(loadBrush);
+  const [sizePreview, setSizePreview] = useState(false);
+  const engine = useMemo(() => new WarpEngine(photo.working.width, photo.working.height), [photo]);
+  const lWork = Math.max(photo.working.width, photo.working.height);
+
+  // Latest edit for the display's first frame (the display is created asynchronously).
+  const editRef = useRef(history.edit);
+  editRef.current = history.edit;
+  const onDisplayReady = useCallback(
+    (d: Display) => {
+      engine.sync(editRef.current);
+      d.dabTimes = () => engine.liquify.dabTimes;
+      d.setLayers(engine.layers());
+      d.setEdit(editRef.current, false);
+    },
+    [engine],
+  );
+  const view = useDisplay(
     photo,
     () => viewport.current?.canvas ?? null,
     () => viewport.current?.getView() ?? null,
+    onDisplayReady,
     debug,
   );
   const [hdrNotice, setHdrNotice] = useState(false);
 
-  // Tell the user once when the HDR preview had to switch off.
+  // Tell the user once when HDR display had to switch off.
   useEffect(() => {
-    if (!hdr.failed) return;
+    if (!view.hdr.failed) return;
     setHdrNotice(true);
     const id = setTimeout(() => setHdrNotice(false), 5000);
     return () => clearTimeout(id);
-  }, [hdr.failed]);
+  }, [view.hdr.failed]);
 
-  // One renderer per photo; GPU memory is released when the photo closes.
+  // Every edit change: fields follow the edit (undo/redo of strokes), then redraw.
   useEffect(() => {
-    const canvas = viewport.current?.canvas;
-    if (!canvas) return;
+    engine.sync(history.edit);
+    const d = view.display.current;
+    if (!d) return;
+    d.setLayers(engine.layers());
+    d.setEdit(history.edit, comparing);
+  }, [history.edit, comparing, engine, view.display, view.ready]);
+
+  const onStroke = useCallback(
+    (stroke: LiquifyStroke) => history.commit({ ...editRef.current, liquify: [...editRef.current.liquify, stroke] }),
+    [history.commit],
+  );
+  const brushHandlers = useLiquifyBrush(engine, () => view.display.current, lWork, brush, onStroke);
+
+  const setBrushSettings = (b: BrushSettings) => {
+    setBrush(b);
     try {
-      const r = new Renderer(canvas, { preserveDrawingBuffer: true });
-      r.setSource(photo.working);
-      renderer.current = r;
-      r.render(NEUTRAL_EDIT);
-    } catch (err) {
-      console.error('[editor] renderer failed', err);
-      setGlError(err instanceof Error ? err.message : String(err));
+      localStorage.setItem(BRUSH_KEY, JSON.stringify(b));
+    } catch {
+      /* private mode */
     }
-    return () => {
-      // Keep the context: React StrictMode re-runs this effect on the same canvas in dev.
-      renderer.current?.dispose(false);
-      renderer.current = null;
-    };
-  }, [photo]);
-
-  // Re-render on every edit change (cheap: one full-screen pass).
-  useEffect(() => {
-    renderer.current?.render(comparing ? NEUTRAL_EDIT : history.edit);
-    hdr.invalidate();
-  }, [history.edit, comparing, hdr.invalidate]);
+  };
 
   // Desktop shortcuts: Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl+Y.
   useEffect(() => {
@@ -113,6 +142,8 @@ export function Editor({ photo, onClose }: Props) {
   const close = () => (dirty ? setConfirmClose(true) : onClose());
 
   const current = TABS.find((x) => x.id === tab)!;
+  const brushMode = tab === 'body' && !comparing;
+  const stats = view.stats;
 
   return (
     <div className="editor">
@@ -134,11 +165,11 @@ export function Editor({ photo, onClose }: Props) {
           </button>
         </div>
         <div className="pill">
-          {hdr.available && (
+          {view.hdr.available && (
             <button
-              className={`compare-btn hdr-btn${hdr.on ? ' active' : ''}`}
-              onClick={() => hdr.setOn(!hdr.on)}
-              aria-pressed={hdr.on}
+              className={`compare-btn hdr-btn${view.hdr.on ? ' active' : ''}`}
+              onClick={() => view.hdr.setOn(!view.hdr.on)}
+              aria-pressed={view.hdr.on}
               aria-label={t('editor.hdrToggle')}
             >
               {t('editor.hdr')}
@@ -162,25 +193,39 @@ export function Editor({ photo, onClose }: Props) {
       </header>
 
       <div className="stage">
-        <Viewport ref={viewport} imageWidth={photo.working.width} imageHeight={photo.working.height} onView={hdr.onView}>
-          {hdr.active && <canvas ref={hdr.canvasRef} className="viewport-hdr" />}
-        </Viewport>
-        {comparing && <span className="badge">{t('editor.original')}</span>}
-        {debug && hdr.stats && (
-          <span className="debug-stats">
-            {t('editor.hdrStats', { ms: hdr.stats.medianMs, copy: hdr.stats.copyMedianMs, p90: hdr.stats.p90Ms, path: hdr.stats.copyPath })}
-          </span>
+        <Viewport
+          ref={viewport}
+          imageWidth={photo.working.width}
+          imageHeight={photo.working.height}
+          onView={view.onView}
+          brush={brushMode ? brushHandlers : null}
+        />
+        {sizePreview && brushMode && (
+          <div className="brush-ring preview" style={{ width: 2 * ringRadiusCss(brush.size), height: 2 * ringRadiusCss(brush.size) }} />
         )}
-        {glError && <p className="error overlay">{t('editor.glError', { msg: glError })}</p>}
+        {comparing && <span className="badge">{t('editor.original')}</span>}
+        {debug && stats && (
+          <span className="debug-stats">{t('editor.renderStats', { fps: stats.fps, ms: stats.medianMs, p90: stats.p90Ms, dab: stats.dabMs })}</span>
+        )}
+        {view.error && <p className="error overlay">{t('editor.glError', { msg: view.error === 'webgpu-unavailable' ? t('editor.noWebGpu') : view.error })}</p>}
         {hdrNotice && <p className="error overlay">{t('editor.hdrFailed')}</p>}
       </div>
 
       <div className="sheet">
         <section className={`tool-panel ${tab === 'export' ? 'tall' : 'compact'}`}>
           {tab === 'adjust' && <AdjustPanel edit={history.edit} onPreview={history.preview} onCommit={history.commit} />}
-          {tab === 'export' && (
-            <ExportPanel photo={photo} edit={history.committed} displayCanvas={() => viewport.current?.canvas ?? null} />
+          {tab === 'body' && (
+            <LiquifyPanel
+              edit={history.edit}
+              settings={brush}
+              onSettings={setBrushSettings}
+              onSizePreview={setSizePreview}
+              onPreview={history.preview}
+              onCommit={history.commit}
+              debug={debug}
+            />
           )}
+          {tab === 'export' && <ExportPanel photo={photo} edit={history.committed} warp={engine} />}
           {current.soon && (
             <div className="soon-box">
               <Sparkles size={22} />

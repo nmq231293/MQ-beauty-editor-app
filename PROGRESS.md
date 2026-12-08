@@ -11,7 +11,7 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | 0 | Setup | Done | Sonnet 5.5 / medium | All 10 checklist items pass on both iPhones (2026-12-08) |
 | 1 | Core editor | Done | Sonnet 5.5 / medium | v0.2.1 accepted on iPhone 12 and 14 Pro Max (2026-12-08) |
 | 1b | HDR export (gain maps) | Done 2026-12-09 (v0.4.3); 12 Pro Max HDR-in-Photos still to confirm (its test file was re-encoded on the way) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; preview speed decision moved to Phase 2 |
-| 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | Gain map warped by the same field |
+| 2 | Warp engine + tool stacking | Testing on iPhone (v0.5.0, session 1 of 2) | Opus 5.5 / high | WebGPU-only renderer; liquify brushes; gain map warped by the same field |
 | 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 4 | Body and posture | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -75,6 +75,16 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Version 0.4.2 |
 | 2026-12-09 | Page zoom guard: Safari pinch gestures blocked app-wide (was editor only), `touch-action: manipulation` on html/body (no double-tap zoom), `maximum-scale=1` in the viewport meta, and an automatic reset (rewrite the viewport meta) if the page is still zoomed after a touch or an app switch. Photo zoom stays in the editor's own viewport |
 | 2026-12-09 | Version 0.4.3 |
+| 2026-12-09 | Phase 2 display-renderer decision (Opus 5.5 high): option A, taken all the way. WebGPU is the only renderer, for the screen and for exports (one WGSL shader); the WebGL2 renderer, its colour probe and the WebGL→WebGPU copy are removed. Why: the copy cost 40 ms (14 Pro Max) / 57 ms (12 Pro Max) per frame, so with HDR on (the default for most iPhone photos) a brush could not reach the 30 fps target; keeping WebGL2 for export would mean writing every later shader (warps, person layer, blush, hair colour) twice. Both phones run WebGPU (1b spike). Cost: no fallback where WebGPU is missing (the editor shows a message) |
+| 2026-12-09 | Display: WebGPU canvas at screen size (rgba16float, display-p3, premultiplied), zoom/pan applied in the shader, tone mapping `standard` or `extended` switched by the HDR button. Working image uploaded once with mipmaps (LOD bias −0.3). A startup probe checks that a display-p3 WebGPU canvas is honoured (else sRGB + conversion in the shader; `be.forceSrgbBuffer` = 1 still forces it). Test hook `be.forceHdrScreen` = 1 offers HDR on SDR screens |
+| 2026-12-09 | Export: same shader into an rgba8unorm texture; source uploaded and result read back in 4–8 MB bands (raw numbers, then putImageData into a P3 canvas); the decoded source is freed right after upload |
+| 2026-12-09 | Warp model: backward displacement fields (output p shows source p + D(p)) on regular grids in "L units" (image long side = 1), so one field serves screen, export and gain map at any size. Three layers chained in the shader in fixed order: liquify, then body, then face (= image warped face → body → liquify). Fields are rg32float with manual bilinear lookup (float32 textures are not filterable by default) |
+| 2026-12-09 | Liquify: Push, Enlarge, Shrink, Restore on a 1024-cells-per-long-side CPU field. Each dab is a local backward map q(p) composed as D'(p) = q(p) − p + D(q(p)); Restore fades D. Falloff (1 − r²)², spacing 0.2 × radius; Enlarge/Shrink/Restore also act while the finger is held still. Brush radius is set in screen points (10–120 pt), so zooming in gives a finer brush. One stroke = one undo step; a second finger cancels the stroke and pinches instead |
+| 2026-12-09 | Strokes are stored as data (dabs as float32, so a replay is bit-identical); undo/redo rebuilds the field from the nearest snapshot (every 20 strokes, at most 4 kept, ~6 MB each) |
+| 2026-12-09 | Gain map follows the warp: the HDR display samples it at the warped position; HDR export warps the resized gain map with the same fields on the GPU (passthrough mode of the same shader) |
+| 2026-12-09 | Liquify lives in the Body tab for now (Phase 4 adds the automatic body tools there). The Protect background toggle needs the Phase 2b person mask, so it comes with 2b. Debug mode adds two stand-in warps (Test bulge = face layer, Test squeeze = body layer) to test stacking until the real tools exist |
+| 2026-12-09 | Gain-map reader: if the MPF offset of the gain map is stale, the nearest JPEG start is used. iOS Photos inserts a Photoshop APP13 segment after MPF when it exports a photo (58 bytes in IMG_6675), so the app could not see the HDR of its own exports after a round trip through Photos |
+| 2026-12-09 | Version 0.5.0 |
 
 ## Changelog
 
@@ -82,6 +92,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2 | v0.5.0: WebGPU-only renderer (screen + export, HDR without the copy), warp fields with fixed stacking order, liquify brushes (Push, Enlarge, Shrink, Restore) in the Body tab with undo per stroke, gain map warped with the image, debug stacking test, gain-map reader tolerates stale MPF offsets |
 | 2026-12-09 | 1b | v0.4.3: page zoom guard (12 Pro Max showed the whole app zoomed in, hard to undo) |
 | 2026-12-09 | 1b | v0.4.2: Portrait-mode photos without tag 48 export as SDR (match Photos); Phase 1b done on the 14 Pro Max |
 | 2026-12-08 | 1b | v0.4.1: fix duller colours in exports on iPhone (P3 pixels treated as sRGB in Safari's WebGL path; reds 174/96/85 came out 165/101/90); raw pixel upload/readback + colour probe; `test-photos/` git-ignored |
@@ -109,16 +120,56 @@ Newest first. One line per change, with the phase.
 - HDR lab test images (`public/hdr-test/`) are not precached, so the display test needs a connection.
 - Precache is ~5.2 MB (v0.4.0).
 - HDR preview uses weight 1: browsers do not report the screen's current HDR headroom, so highlights above it clip, where Photos scales the gain down smoothly. The preview can look slightly harsher than Photos in the brightest areas; the exported file is unaffected.
-- HDR preview cost per frame on iPhone is not yet measured. In headless Chrome (software GPU) the WebGL→WebGPU copy is a CPU readback (~1 s), so it says nothing about Safari. If the phones show a slow copy, the fallback is to run the colour pass in WebGPU directly or copy only on slider release.
 - Size estimate ignores the gain map (adds about 1–2% to a 12 MP JPEG).
 - Safari (14 Pro Max) honours the P3 WebGL buffer (`[color]` probe 204/51/51), so the v0.4.0 colour loss came from the upload or copy step that v0.4.1 bypasses. The sRGB fallback stays for other browsers.
-- HDR preview copy ~40 ms per slider frame on the 14 Pro Max and ~57 ms on the 12 Pro Max (see decisions; Phase 2).
+- HDR preview copy ~40 ms per slider frame on the 14 Pro Max and ~57 ms on the 12 Pro Max: removed in v0.5.0 (WebGPU display, no copy); to re-measure on the phones.
 - 12 Pro Max: whether Photos there keeps our gain map is not confirmed. Its test file (IMG_8152) arrived re-encoded by Apple's encoder (APP10 `AROT`, Apple quantisation tables, no JFIF) with the gain map removed; our writer never produces that layout, so a step after export (Photos re-save or the transfer to the PC) rewrote it. Check on the phone: open the exported photo in the HDR lab (debug) and see whether a gain map is found.
 - The phones run iOS 27.2.1 (EXIF Software); Safari's user agent reports a frozen 18.x version, so earlier notes saying "iOS 18.7" came from the user agent.
 - Raw upload/readback adds a `getImageData` of the working image when a photo opens (~20 MB transient at 2560 px) and of the full-size source on Original exports (~48 MB transient at 12 MP).
-- HDR preview samples the working image without mipmaps; at fit zoom it may alias slightly more than the SDR canvas.
+- HDR preview samples the working image without mipmaps: fixed in v0.5.0 (mipmapped working image).
+
+- Liquify dabs run on the CPU: 4 ms per dab at the largest brush in the cloud workspace (1.5–2 ms at the default size). Fast strokes with a big brush make several dabs per frame. If the 12 Pro Max drops below 30 fps, options: coarser grid (768), or dabs as a GPU pass.
+- No WebGPU → no editor (message shown). Fine for both test phones; older desktop browsers are not supported.
+- Warps near the image border clamp to the edge pixels (stretched edge), like most liquify tools.
+- The tool row scrolls sideways; in Vietnamese at 428 pt the Restore chip is partly and Reset fully off-screen until scrolled.
+- Cloud tests: headless Chrome needs `--enable-unsafe-swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --disable-vulkan-fallback-to-gl-for-testing` for WebGPU canvases to show and read back (other flag sets render black). Frame times there are software rendering and say nothing about the phones.
 
 ## Test results
+
+### Phase 2 session 1 – cloud workspace (headless Chrome, SwiftShader WebGPU), v0.5.0, 2026-12-09
+
+Test image: IMG_6675 (our HDR export, 3024×4032, ISO gain map), at 768×1024 for the pixel tests.
+
+| Check | Result |
+| --- | --- |
+| Colour: new WebGPU export path vs the Phase 1 WebGL2 renderer (neutral, exposure +60, mixed, all +100) | Pass: max difference 1/255, mean 0 |
+| Neutral render vs source | Pass: identical (max 0) |
+| Warp chain (25 liquify strokes + test bulge + test squeeze) vs a CPU reference of the same maths | Pass: max 1/255, mean 0 |
+| Gain-map warp vs CPU reference (checkerboard map) | Pass: max 1/255 |
+| Liquify replay vs live field; undo to 22 (via the snapshot at 20); undo to 10 then redo all; reset | Pass: bit-identical; undo 26–32 ms |
+| UI at 428×926 (EN, VI): Body tab, push stroke, held Enlarge, undo, redo, HDR button, debug overlay | Pass |
+| HDR export 2K after strokes: gain map 768×1024 attached, warped like the image | Pass (+0.35 s for HDR) |
+| App re-opens its own HDR export that went through iOS Photos (stale MPF offset) | Pass after the reader fix |
+
+Not testable here: speed on the phones, Safari's WebGPU canvas colour, real HDR display, touch gestures (second finger cancel).
+
+### Phase 2 – iPhone 14 Pro Max and 12 Pro Max, v0.5.0
+
+| Check | 12 Pro Max | 14 Pro Max |
+| --- | --- | --- |
+| Photo looks the same as in v0.4.3 (colours, sharpness at fit zoom and zoomed in) | | |
+| `[color]` line: WebGPU P3 canvas honoured | | |
+| HDR on: drag Brightness, overlay fps and ms/frame (was 15–25 fps / 10–15 fps) | | |
+| Body tab: Push, Enlarge, Shrink, Restore feel smooth; overlay fps and dab ms while brushing, big and small brush | | |
+| Second finger during a stroke: stroke undone, pinch zoom works | | |
+| Undo/redo through 25+ strokes; Reset | | |
+| Compare shows the original; HDR still glows while brushing | | |
+| Debug: Test bulge + Test squeeze + liquify stack in place (liquify stays where drawn) | | |
+| Export JPEG with HDR after strokes: Photos shows HDR, no misaligned glow | | |
+| Export WebP/AVIF/PNG after strokes | | |
+| Leave the app and come back: editor still draws (device recreated) | | |
+| 48 MP photo: open, brush, export Original | | |
+
 
 ### Phase 1b session 1 – cloud workspace (Node, headless Chrome, libheif, libultrahdr 2.0.2), 2026-12-08
 

@@ -17,12 +17,13 @@ import {
   type SizePreset,
 } from '../editor/exporter';
 import { fitLongSide } from '../editor/limits';
+import type { WarpEngine } from '../warp/engine';
 import { Slider } from './Slider';
 
 interface Props {
   photo: Photo;
   edit: EditState;
-  displayCanvas: () => HTMLCanvasElement | null;
+  warp: WarpEngine;
 }
 
 const PRESETS: SizePreset[] = ['original', '3840', '2048', '1080', 'custom'];
@@ -53,7 +54,7 @@ export function formatBytes(n: number, lang: string): string {
   return `${fmt(n / 1024 / 1024, 1)} MB`;
 }
 
-export function ExportPanel({ photo, edit, displayCanvas }: Props) {
+export function ExportPanel({ photo, edit, warp }: Props) {
   const { t, lang } = useI18n();
   const [s, setS] = useState<Settings>(loadSettings);
   const [estimate, setEstimate] = useState<number | null>(null);
@@ -87,10 +88,8 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
     const seq = ++estimateSeq.current;
     setEstimate(null);
     const timer = setTimeout(async () => {
-      const canvas = displayCanvas();
-      if (!canvas) return;
       try {
-        const bytes = await estimateSize(canvas, photo, opts);
+        const bytes = await estimateSize(photo, edit, warp, opts);
         if (seq === estimateSeq.current) setEstimate(bytes);
       } catch (err) {
         console.warn('[export] estimate failed', err);
@@ -104,7 +103,7 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
     setError(null);
     setResult(null);
     try {
-      const r = await exportPhoto(photo, edit, opts, setStage);
+      const r = await exportPhoto(photo, edit, warp, opts, setStage);
       console.info(
         `[export] ${r.file.name} ${r.width}x${r.height} ${r.file.size} B (estimate ${estimate ?? '?'} B) in ${Math.round(r.ms)} ms, profile=${r.colorProfile}`,
         r.hdr ? `hdr: gain map ${r.hdr.gainMapWidth}x${r.hdr.gainMapHeight} ${r.hdr.gainMapBytes} B, +${Math.round(r.hdr.ms)} ms` : `hdr: none${r.hdrError ? ` (${r.hdrError})` : ''}`,

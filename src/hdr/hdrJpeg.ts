@@ -41,18 +41,20 @@ function toImageData(gm: InternalGainMap): ImageData {
 /**
  * `primary` must be final (EXIF already inserted): the MPF offsets written here are
  * relative to it, so nothing may be inserted afterwards.
- * Colour edits keep the original gain (HDR = edited SDR × original gain); warps (Phase 2)
- * will pass a warped map instead.
+ * Colour edits keep the original gain (HDR = edited SDR × original gain); warps pass
+ * `transform`, which warps the resized map with the same field as the image.
  */
 export async function attachGainMap(
   primary: Uint8Array,
   gm: InternalGainMap,
   out: { width: number; height: number },
   original: { width: number; height: number },
+  transform?: (gm: InternalGainMap) => Promise<InternalGainMap>,
 ): Promise<HdrJpegResult> {
   const t0 = performance.now();
   // Same fraction of the image as in the original (Apple: half resolution).
-  const resized = resizeGainMap(gm, (out.width * gm.width) / original.width, (out.height * gm.height) / original.height);
+  let resized = resizeGainMap(gm, (out.width * gm.width) / original.width, (out.height * gm.height) / original.height);
+  if (transform) resized = await transform(resized);
   const encoded = new Uint8Array(await encodeInWorker(gm.channels === 1 ? 'jpeg-gray' : 'jpeg-rgb', GAIN_MAP_QUALITY, toImageData(resized)));
   const bytes = assembleGainMapJpeg(primary, encoded, writeMetadata(gm.metadata));
   return { bytes, gainMapWidth: resized.width, gainMapHeight: resized.height, gainMapBytes: encoded.length, ms: performance.now() - t0 };

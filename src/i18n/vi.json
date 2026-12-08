@@ -38,7 +38,6 @@
   "import.error.not-image": "Tệp này không phải là ảnh.",
   "tabs.adjust": "Màu sắc",
   "soon.face": "Công cụ khuôn mặt (gọn mặt, mắt, mũi, môi, má hồng) sắp ra mắt.",
-  "soon.body": "Công cụ cơ thể và tư thế sắp ra mắt.",
   "soon.hair": "Công cụ màu tóc và tạo kiểu sắp ra mắt.",
   "editor.close": "Đóng ảnh",
   "editor.undo": "Hoàn tác",
@@ -144,5 +143,18 @@
   "editor.hdr": "HDR",
   "editor.hdrToggle": "Xem độ sáng HDR khi chỉnh",
   "editor.hdrFailed": "Thiết bị này không xem trước HDR được. Ảnh xuất vẫn giữ HDR.",
-  "editor.hdrStats": "HDR {ms} ms/khung (sao chép {copy} ms, p90 {p90} ms, {path})"
+  "editor.renderStats": "{fps} khung/giây · {ms} ms/khung (p90 {p90}) · nét {dab} ms",
+  "editor.noWebGpu": "trình duyệt này không có WebGPU. Hãy dùng Safari trên iOS 26 trở lên hoặc Chrome bản mới.",
+  "liquify.push": "Đẩy",
+  "liquify.bloat": "Phóng to",
+  "liquify.pinch": "Thu nhỏ",
+  "liquify.restore": "Khôi phục",
+  "liquify.reset": "Đặt lại",
+  "liquify.resetHint": "Xoá mọi nét chỉnh hình",
+  "liquify.size": "Cỡ cọ",
+  "liquify.strength": "Độ mạnh",
+  "liquify.hint": "Chỉnh hình bằng tay: vẽ lên ảnh bằng một ngón. Hai ngón để phóng to và di chuyển. Công cụ cơ thể tự động sẽ có sau.",
+  "liquify.testTitle": "Thử xếp lớp (debug): lớp thay thế cho khuôn mặt và cơ thể",
+  "liquify.testBulge": "Thử phồng (lớp mặt)",
+  "liquify.testSqueeze": "Thử bóp (lớp cơ thể)"
 }
