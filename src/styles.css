@@ -49,6 +49,8 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* No double-tap page zoom (pinch is blocked in src/pwa/zoomGuard.ts). */
+html, body { touch-action: manipulation; }
 body {
   background: var(--bg);
   color: var(--text);

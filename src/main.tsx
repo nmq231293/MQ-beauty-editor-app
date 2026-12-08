@@ -12,9 +12,11 @@ import { I18nProvider } from './i18n';
 import { ThemeProvider, initTheme } from './theme';
 import { App } from './App';
 import { initDebug } from './debug/eruda';
+import { initZoomGuard } from './pwa/zoomGuard';
 
 initTheme(); // before first paint: no flash of the wrong theme
 void initDebug();
+initZoomGuard();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

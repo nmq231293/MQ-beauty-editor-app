@@ -10,7 +10,7 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | --- | --- | --- | --- | --- |
 | 0 | Setup | Done | Sonnet 5.5 / medium | All 10 checklist items pass on both iPhones (2026-12-08) |
 | 1 | Core editor | Done | Sonnet 5.5 / medium | v0.2.1 accepted on iPhone 12 and 14 Pro Max (2026-12-08) |
-| 1b | HDR export (gain maps) | Done 2026-12-09 on 14 Pro Max (v0.4.2); 12 Pro Max checks deferred (user's decision) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; preview speed decision moved to Phase 2 |
+| 1b | HDR export (gain maps) | Done 2026-12-09 (v0.4.3); 12 Pro Max HDR-in-Photos still to confirm (its test file was re-encoded on the way) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; preview speed decision moved to Phase 2 |
 | 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | Gain map warped by the same field |
 | 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -73,6 +73,8 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Phase 1b accepted on the 14 Pro Max; the 12 Pro Max checks are deferred (user's decision: fix later if anything shows up) |
 | 2026-12-09 | HDR preview speed: the WebGL→WebGPU copy costs ~40 ms median (p90 81 ms) per slider frame on the 14 Pro Max for a 2560 px working image, so slider drags with HDR on run at ~15–25 fps. Decide at the start of Phase 2 (Opus high): render the display path in WebGPU (no copy; colour pass and warps in WGSL), or keep WebGL2 and copy at screen size / on release |
 | 2026-12-09 | Version 0.4.2 |
+| 2026-12-09 | Page zoom guard: Safari pinch gestures blocked app-wide (was editor only), `touch-action: manipulation` on html/body (no double-tap zoom), `maximum-scale=1` in the viewport meta, and an automatic reset (rewrite the viewport meta) if the page is still zoomed after a touch or an app switch. Photo zoom stays in the editor's own viewport |
+| 2026-12-09 | Version 0.4.3 |
 
 ## Changelog
 
@@ -80,6 +82,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 1b | v0.4.3: page zoom guard (12 Pro Max showed the whole app zoomed in, hard to undo) |
 | 2026-12-09 | 1b | v0.4.2: Portrait-mode photos without tag 48 export as SDR (match Photos); Phase 1b done on the 14 Pro Max |
 | 2026-12-08 | 1b | v0.4.1: fix duller colours in exports on iPhone (P3 pixels treated as sRGB in Safari's WebGL path; reds 174/96/85 came out 165/101/90); raw pixel upload/readback + colour probe; `test-photos/` git-ignored |
 | 2026-12-08 | 1b | v0.4.0: Keep HDR export (JPEG, gain map resized with the export, EXIF before assembly), tag-48 fallback (`makernote-33`), live WebGPU HDR preview with HDR button and debug timings, HEIC rebuild route removed, HDR note replaced by HDR toggle/notes in EN and VI |
@@ -109,8 +112,8 @@ Newest first. One line per change, with the phase.
 - HDR preview cost per frame on iPhone is not yet measured. In headless Chrome (software GPU) the WebGL→WebGPU copy is a CPU readback (~1 s), so it says nothing about Safari. If the phones show a slow copy, the fallback is to run the colour pass in WebGPU directly or copy only on slider release.
 - Size estimate ignores the gain map (adds about 1–2% to a 12 MP JPEG).
 - Safari (14 Pro Max) honours the P3 WebGL buffer (`[color]` probe 204/51/51), so the v0.4.0 colour loss came from the upload or copy step that v0.4.1 bypasses. The sRGB fallback stays for other browsers.
-- HDR preview copy ~40 ms per slider frame on the 14 Pro Max (see decisions; Phase 2).
-- 12 Pro Max not tested for Phase 1b (deferred).
+- HDR preview copy ~40 ms per slider frame on the 14 Pro Max and ~57 ms on the 12 Pro Max (see decisions; Phase 2).
+- 12 Pro Max: whether Photos there keeps our gain map is not confirmed. Its test file (IMG_8152) arrived re-encoded by Apple's encoder (APP10 `AROT`, Apple quantisation tables, no JFIF) with the gain map removed; our writer never produces that layout, so a step after export (Photos re-save or the transfer to the PC) rewrote it. Check on the phone: open the exported photo in the HDR lab (debug) and see whether a gain map is found.
 - The phones run iOS 27.2.1 (EXIF Software); Safari's user agent reports a frozen 18.x version, so earlier notes saying "iOS 18.7" came from the user agent.
 - Raw upload/readback adds a `getImageData` of the working image when a photo opens (~20 MB transient at 2560 px) and of the full-size source on Original exports (~48 MB transient at 12 MP).
 - HDR preview samples the working image without mipmaps; at fit zoom it may alias slightly more than the SDR canvas.
@@ -226,11 +229,24 @@ Originals and exports copied to `test-photos/` (git-ignored) and analysed in the
 | Portrait mode (IMG_6678, tag 33 = 0, no tag 48): original vs our HDR export (6679) | Fail in v0.4.1: export brighter than the original, which Photos shows like SDR. Fixed in v0.4.2 (treated as SDR) |
 | HDR button, toggling, zoom/pan with the preview | Pass (user) |
 | HDR preview timing while dragging Brightness | 40 ms/frame median, copy 40 ms, p90 81 ms (copy path `canvas`) |
-| HDR time added to a 12 MP export ("+x s") | ~0.01 s shown (target < 1.5 s): pass |
+| HDR time added to a 12 MP export ("+x s") | 0.05–0.11 s (corrected by the user; target < 1.5 s): pass |
 | `[color]` probe | P3 buffer honoured (204, 51, 51) |
 | 12 Pro Max | Deferred |
 
-### Phase 1b – iPhone 12 Pro Max (v0.4.x, deferred)
+### Phase 1b – iPhone 12 Pro Max, v0.4.2, 2026-12-09
+
+| Check | Result |
+| --- | --- |
+| Colour: original HEIC (IMG_6631) vs HDR export (8152) vs SDR export (8153) | Pass: identical in every region (reddest block 218/66/60, mean difference 0.8/255) |
+| HDR export carries the gain map | Not confirmed: 8152 reached the PC re-encoded by Apple's encoder, without gain map (see open issues) |
+| HDR button, zoom/pan with the preview | Pass |
+| HDR preview timing while dragging Brightness | 64 ms/frame median, copy 57 ms, p90 114 ms (~10–15 fps) |
+| HDR time added to a 12 MP export | 0.09–0.18 s (14 Pro Max, corrected: 0.05–0.11 s); target < 1.5 s: pass |
+| `[color]` probe | P3 buffer honoured (204, 51, 51) |
+| Page zoom | Fail: once the whole app (incl. panels) was zoomed in and could not be zoomed out; likely a double-tap on a control or a pinch outside the photo. Fixed in v0.4.3 (to re-check) |
+| Portrait mode | Not tested (user's choice; same code path as the 14 Pro Max) |
+
+### Phase 1b – remaining checklist (v0.4.x)
 
 Turn debug on (tap the version 5 times) to see the HDR timing overlay and `[export]` / `[hdr]` lines in eruda.
 

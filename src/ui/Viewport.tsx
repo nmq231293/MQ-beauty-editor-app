@@ -107,17 +107,6 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, children }: Pro
     return () => ro.disconnect();
   }, [fit]);
 
-  // Stop Safari's own page pinch-zoom while the editor is open.
-  useEffect(() => {
-    const stop = (e: Event) => e.preventDefault();
-    document.addEventListener('gesturestart', stop);
-    document.addEventListener('gesturechange', stop);
-    return () => {
-      document.removeEventListener('gesturestart', stop);
-      document.removeEventListener('gesturechange', stop);
-    };
-  }, []);
-
   const local = (e: { clientX: number; clientY: number }) => {
     const r = boxRef.current!.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
