@@ -8,7 +8,7 @@ Test devices: iPhone 12 (baseline), iPhone 14 Pro Max
 
 | # | Phase | Status | Model / effort | Notes |
 | --- | --- | --- | --- | --- |
-| 0 | Setup | Testing on iPhone | Sonnet 5.5 / medium | Skeleton built and checked in desktop Chrome; waiting for first Pages deploy + iPhone test |
+| 0 | Setup | Testing on iPhone | Sonnet 5.5 / medium | Deployed to Pages; 9/10 checklist items pass on both iPhones; update-prompt check pending |
 | 1 | Core editor | Not started | Sonnet 5.5 / medium | |
 | 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | |
 | 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
@@ -41,6 +41,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-08 | 0 | First Pages deploy (7b01df4); iPhone test results recorded |
 | 2026-12-08 | 0 | Vite + TS + React skeleton, base /MQ-beauty-editor-app/, PWA manifest/icons/SW, EN/VI i18n with switcher, Be Vietnam Pro bundled, eruda on ?debug=1, Pages deploy workflow |
 | 2026-12-08 | - | Design review: plan updated (Phase 2b, edge cases, other design decisions) |
 | 2026-12-08 | - | Plan written; repo created |
@@ -53,3 +54,18 @@ Newest first. One line per change, with the phase.
 ## Test results
 
 Record the checklist run per phase and device here (pass/fail, date, notes).
+
+### Phase 0 – 2026-12-08 – iPhone 12 and iPhone 14 Pro Max
+
+| Check | Result |
+| --- | --- |
+| Opens in Safari, install hint shown | Pass |
+| Add to Home Screen, icon, full-screen (standalone) | Pass |
+| Notch / Dynamic Island / home indicator clear of UI | Pass |
+| EN/VI switch, choice kept after reopening | Pass |
+| No clipped Vietnamese text | Pass |
+| Light and dark mode | Pass |
+| Offline launch (Airplane mode) | Pass |
+| `?debug=1` eruda + build line | Pass |
+| Persistent storage value | Checked (value not recorded) |
+| Update prompt after a new deploy | Pending |
