@@ -4,6 +4,7 @@
 import { decodeImage, downscaleTo, releaseImage } from './canvas';
 import { readJpegExif, type ExifInfo } from './exif';
 import { fitLongSide, workingLongSide } from './limits';
+import { probeGainMap, type GainMapInfo } from '../hdr/gainmap';
 
 export type SourceFormat = 'jpeg' | 'png' | 'webp' | 'heic' | 'avif' | 'gif' | 'unknown';
 
@@ -15,6 +16,8 @@ export interface Photo {
   width: number;
   height: number;
   exif: ExifInfo | null;
+  /** HDR gain map found in the file (decoded only when an HDR export needs it). */
+  gainMap: GainMapInfo | null;
   /** Downscaled working image; the renderer's texture source. */
   working: HTMLCanvasElement;
 }
@@ -48,6 +51,10 @@ export async function loadPhoto(file: File): Promise<Photo> {
   const format = sniffFormat(head);
   if (format === 'unknown' && !file.type.startsWith('image/')) throw new PhotoError('not-image');
 
+  // JPEG gain maps sit after the primary image, so the probe reads the whole file.
+  const gainMap = format === 'jpeg' || format === 'heic' ? probeGainMap(new Uint8Array(await file.arrayBuffer())).info : null;
+  if (gainMap) console.info(`[hdr] ${gainMap.container} ${gainMap.kind} gain map ${gainMap.width}x${gainMap.height}`, gainMap.metadata);
+
   let img: HTMLImageElement;
   try {
     img = await decodeImage(file);
@@ -62,7 +69,7 @@ export async function loadPhoto(file: File): Promise<Photo> {
     const size = fitLongSide(width, height, workingLongSide());
     const working = downscaleTo(img, width, height, size.width, size.height);
     const exif = format === 'jpeg' ? readJpegExif(head) : null;
-    return { file, name: file.name || 'photo', format, width, height, exif, working };
+    return { file, name: file.name || 'photo', format, width, height, exif, gainMap, working };
   } finally {
     releaseImage(img);
   }

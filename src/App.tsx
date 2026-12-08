@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  FlaskConical,
   ImagePlus,
   Info,
   Languages,
@@ -22,6 +23,7 @@ import { isDebugEnabled } from './debug/eruda';
 import { freeCanvas } from './editor/canvas';
 import { loadPhoto, PhotoError, type Photo } from './editor/photo';
 import { Editor } from './ui/Editor';
+import { HdrLab } from './ui/HdrLab';
 
 // iOS: listing HEIC explicitly makes Photos hand over the original instead of a JPEG copy.
 const ACCEPT = 'image/*,.heic,.heif,.avif,.webp';
@@ -34,6 +36,7 @@ export function App() {
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<MessageKey | null>(null);
+  const [lab, setLab] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   // The "works offline" note is informational; hide it after a few seconds.
@@ -81,6 +84,8 @@ export function App() {
 
       {photo ? (
         <Editor photo={photo} onClose={closePhoto} />
+      ) : lab ? (
+        <HdrLab onClose={() => setLab(false)} />
       ) : (
         <div className="app">
           <header className="topbar">
@@ -229,6 +234,12 @@ export function App() {
                   <dd>{storageLabel}</dd>
                 </dl>
                 {debug && <p className="muted small">{t('debug.on')}</p>}
+                {debug && (
+                  <button className="ghost block" onClick={() => setLab(true)}>
+                    <FlaskConical size={18} />
+                    {t('lab.open')}
+                  </button>
+                )}
               </details>
             </section>
           </main>

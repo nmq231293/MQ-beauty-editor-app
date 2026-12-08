@@ -50,7 +50,7 @@ export default defineConfig({
     }),
   ],
   // jSquash loads its WASM via import.meta.url; pre-bundling breaks those URLs.
-  optimizeDeps: { exclude: ['@jsquash/webp', '@jsquash/avif'] },
+  optimizeDeps: { exclude: ['@jsquash/webp', '@jsquash/avif', '@jsquash/jpeg'] },
   worker: { format: 'es' },
   build: {
     target: 'safari15',

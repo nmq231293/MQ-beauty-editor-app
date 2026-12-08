@@ -655,3 +655,11 @@ svg { flex-shrink: 0; }
 .primary.danger { background: var(--danger); color: #fff; box-shadow: none; }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes pop-in { from { opacity: 0; transform: scale(0.94); } }
+
+/* HDR lab (debug) */
+.lab-photo { margin-top: 12px; }
+.lab-decode { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+.lab-thumb { width: 72px; height: 72px; object-fit: contain; background: #000; border-radius: 8px; flex: none; }
+.lab-chart { display: block; width: 100%; height: auto; border-radius: 10px; margin: 8px 0; background: #000; }
+.lab-pre { font-size: 0.68rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; user-select: text; -webkit-user-select: text; }
+.title svg { vertical-align: -3px; }

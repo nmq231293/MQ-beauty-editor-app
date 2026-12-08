@@ -9,8 +9,9 @@ Test devices: iPhone 12 (baseline), iPhone 14 Pro Max
 | # | Phase | Status | Model / effort | Notes |
 | --- | --- | --- | --- | --- |
 | 0 | Setup | Done | Sonnet 5.5 / medium | All 10 checklist items pass on both iPhones (2026-12-08) |
-| 1 | Core editor | Testing on iPhone | Sonnet 5.5 / medium | v0.2.0 smooth on iPhone 12 incl. 48 MP; v0.2.1 (in-app close confirmation, new icon) to test on both |
-| 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | |
+| 1 | Core editor | Done | Sonnet 5.5 / medium | v0.2.1 accepted on iPhone 12 and 14 Pro Max (2026-12-08) |
+| 1b | HDR export (gain maps) | In progress (session 1 of 2: spike + gain-map library) | Opus 5.5 / high | v0.3.0: HDR lab; waiting for iPhone spike report |
+| 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | Gain map warped by the same field |
 | 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 4 | Body and posture | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -45,10 +46,17 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-08 | Themes: 8 colour themes (Rose default, Girly, Cute, Ocean, Noble, Masculine, Forest, Elite) × Light/Dark/Auto; backgrounds tinted from the accent with CSS color-mix; heading fonts Playfair Display (Noble, Elite) and Baloo 2 (Cute), both with Vietnamese |
 | 2026-12-08 | Icons: lucide-react (ISC licence), bundled for offline |
 | 2026-12-08 | Tool panels: one tool row + one slider (compact) to keep the photo large; Export panel may use up to 52% of the height |
-| 2026-12-08 | HDR export is feasible by gain-map passthrough (read the original's gain map, apply the same edits to it, write JPEG with ISO 21496-1 metadata), not by HDR canvas (Safari's float16 2D canvas readback is still in progress). Needs a design session (Opus 5.5 high) before building; candidate slot: new phase after Phase 2 so warps are known |
+| 2026-12-08 | HDR design review (Opus 5.5 high): new Phase 1b before Phase 2. JPEG export keeps HDR by gain-map passthrough: read the original gain map (HEIC aux/tmap item, JPEG MPF), decode HEIC gain map by rebuilding a small HEIF for Safari, normalise Apple legacy/ISO/Adobe maps to one log2-gain form, warp it with the same field (colour edits leave it unchanged), write JPEG + grayscale gain-map JPEG + ISO 21496-1 + hdrgm XMP via MPF. No HDR canvas needed. Both test phones predate iPhone 15, so Apple's legacy gain map is the main input. Full spec in the plan doc and claude/requirements-addendum.md |
 | 2026-12-08 | Close confirmation is an in-app dialog (native confirm() behaved differently on the two iPhones). Shown when edits are applied or can be redone. Closing the app from the app switcher cannot be intercepted |
 | 2026-12-08 | New app icon: kawaii compact mirror with bow, blush and sparkles on a peach-pink-lilac gradient (assets/icon.svg, PNGs via scripts/make-icons.mjs) |
+| 2026-12-08 | HDR preview in the editor: Phase 1b adds an HDR button that renders a screen-size gain-map JPEG of the current edit and shows it as an image (~1 s). Live HDR while dragging sliders needs a WebGPU display pass; checked in the 1b spike, built only if fast enough on iPhone 12 |
 | 2026-12-08 | Temporary Adjust tab (brightness, contrast, saturation, warmth) to exercise the render pipeline and undo/redo until beauty tools exist |
+| 2026-12-08 | Phase 1b session 1: gain-map library in `src/hdr/` (HEIF and JPEG/MPF readers, ISO 21496-1 + hdrgm XMP read/write, Apple legacy conversion, MPF writer); HDR lab (debug) for the Step 0 spike. Export integration, Keep HDR toggle and HDR preview button follow in session 2, after the spike report |
+| 2026-12-08 | HEIC gain-map decode: two candidate routes, both verified in libheif; the spike decides which one Safari accepts. (a) Patch: same file with `pitm` pointing at the gain-map item, its hidden flag cleared and its `auxl` link renamed (decoders skip auxiliary items as primary). (b) Rebuild: minimal single-item HEIF with the item's hvcC/ispe/irot/pixi. Rebuild is not possible for grid gain maps |
+| 2026-12-08 | Apple headroom: XMP `HDRGainMapHeadroom` (newer iOS writes it next to the map) is preferred; MakerNote 33/48 formula as fallback. On the iPhone sample both agree (4.6635 vs 4.6634) |
+| 2026-12-08 | Internal form for Apple maps: log2 gain over [0, log2 headroom], gamma 1, zero offsets (exactly Apple's ratio 1 + (H − 1)·g); conversion by a 256-entry lookup table |
+| 2026-12-08 | Writer layout: primary = JFIF/ICC + hdrgm XMP (Google container directory) + ISO version APP2 + MPF; gain map = grayscale baseline JPEG (@jsquash/jpeg, mozjpeg) + hdrgm XMP + ISO metadata APP2. Both XMP and ISO by default; the lab also builds ISO-only and XMP-only variants to see what iOS reads |
+| 2026-12-08 | Favicon and apple-touch-icon links now use `%BASE_URL%` (they pointed at the site root and 404'd on Pages; iOS fell back to the manifest icons) |
 
 ## Changelog
 
@@ -56,6 +64,9 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-08 | 1b | v0.3.0: gain-map library (`src/hdr/`), HDR lab under App status (debug only), gain map probed at import (logged, not yet used), grayscale JPEG encoder in the worker, favicon path fix |
+| 2026-12-08 | 1 | Phase 1 done: checklist passes on both iPhones (12: smooth with 48 MP; 14 Pro Max: all items); icon and close dialog confirmed |
+| 2026-12-08 | - | Plan: Phase 1b HDR export added (10 phases, ~16–21 sessions) |
 | 2026-12-08 | 1 | v0.2.1: in-app "Discard your edits?" dialog replaces confirm(); new cute app icon and favicon |
 | 2026-12-08 | 1 | v0.2.0: UI refresh (icons, gradients, glass bars), theme picker + light/dark toggle (home and editor), compact Adjust panel, JPEG default quality 95 with hint below 90, WebP sharp YUV, AVIF 4:4:4 at quality ≥ 85, offline toast auto-hides |
 | 2026-12-08 | 1 | v0.1.0: import (JPEG/PNG/HEIC/WebP/AVIF, EXIF orientation, downscale), WebGL2 renderer, pinch zoom/pan + double-tap, undo/redo (edit states), hold-to-compare, Adjust sliders (tap number to type), export panel (4 formats, quality, size presets, metadata, size estimate, share sheet / download) |
@@ -72,9 +83,42 @@ Newest first. One line per change, with the phase.
 - Size estimate encodes a 640 px copy and scales by pixel count, so it usually overestimates (headless test: 91 KB estimate vs 56 KB actual on a flat synthetic image). Record estimate vs actual on real photos (logged as `[export] … (estimate …)` with ?debug=1) to calibrate.
 - Not yet verified on Safari: whether a Display P3 canvas JPEG/PNG gets an ICC profile (the app falls back to sRGB if not; the result card shows which one was used).
 - Pipeline fidelity (headless Chrome, 12 MP detailed test image, no edits, colour-managed comparison): PNG 53 dB, JPEG q100 45 dB, AVIF q90 43 dB (was 41), WebP q90 39 dB (was 38); mean colour shift about 0. The render pipeline does not lose brightness; visible loss on iPhone comes from HDR being dropped and from compression.
-- Precache grew to ~4.7 MB (AVIF encoder WASM 3.5 MB) so export works offline.
+- Precache grew to ~4.7 MB (AVIF encoder WASM 3.5 MB) so export works offline; ~4.95 MB with the mozjpeg WASM (250 KB) for gain maps.
+- HDR lab test images (`public/hdr-test/`) are not precached, so the display test needs a connection.
 
 ## Test results
+
+### Phase 1b session 1 – cloud workspace (Node, headless Chrome, libheif, libultrahdr 2.0.2), 2026-12-08
+
+Test files: a real iPhone HDR HEIC (12 MP, Apple gain map 2016×1512, irot 270°) and an Apple-format gain-map JPEG, both from public GitHub repos (no licence, so used only for tests here and not committed).
+
+| Check | Result |
+| --- | --- |
+| HEIC probe: grid primary, Apple aux gain map item, MakerNote 33/48, XMP headroom | Pass (headroom 4.6635 XMP, 4.6634 MakerNote; exiftool agrees) |
+| HEIC patch route decodes the gain map as primary (libheif), upright | Pass after renaming `auxl` (pitm alone: libheif still returned the main image) |
+| HEIC rebuild route decodes (libheif), upright 1512×2016, same pixels as libheif's aux extraction | Pass |
+| JPEG probe: Apple MPF gain map, libultrahdr ISO gain map | Pass |
+| Writer (ISO + XMP, ISO only, XMP only, odd values): libultrahdr reads all; values round-trip | Pass |
+| Writer output decoded by libultrahdr: squares 1.000 / 2.000 / 4.000 / 8.000, same as libultrahdr's own file | Pass |
+| Apple → ISO conversion on the iPhone photo, decoded by libultrahdr vs Apple's formula | Median 0.004 stop, p99 0.015, max 0.05 (target < 0.1) |
+| HDR lab in headless Chrome: charts built in the browser decode to 1/2/4/8 in libultrahdr; gain-map JPEG is 1-channel | Pass |
+| Import + JPEG export unchanged with the probe in the import path | Pass |
+
+Not testable here: Safari's HEIC decode of either route, iOS Photos HDR display, WebGPU HDR canvas (headless Chrome has no GPU adapter).
+
+### Phase 1b spike – iPhone 12 and iPhone 14 Pro Max
+
+| Check | iPhone 12 | 14 Pro Max |
+| --- | --- | --- |
+| HEIC from Photos arrives as HEIC (not converted to JPEG) | | |
+| Gain-map kind in HEIC (Apple / ISO) and in JPEG (camera set to Most Compatible) | | |
+| HEIC gain map decodes: patch route / rebuild route | | |
+| Gain map aspect matches the photo (orientation correct) | | |
+| A. libultrahdr reference: HDR in app / in Photos | | |
+| B. Ours ISO + XMP: HDR in app / in Photos | | |
+| C. Ours ISO only: HDR in app / in Photos | | |
+| D. Ours XMP only: HDR in app / in Photos | | |
+| WebGPU HDR canvas: configured, squares brighter, ms per screen-size pass | | |
 
 Record the checklist run per phase and device here (pass/fail, date, notes).
 

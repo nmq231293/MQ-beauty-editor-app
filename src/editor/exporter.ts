@@ -5,7 +5,7 @@ import { hasColorProfile, insertJpegExif } from './exif';
 import { fitLongSide, maxExportLongSide } from './limits';
 import type { Photo } from './photo';
 import { Renderer } from './renderer';
-import type { EncodeRequest, EncodeResponse } from '../workers/encode.worker';
+import type { EncodeRequest, EncodeResponse, WorkerFormat } from '../workers/encode.worker';
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'avif';
 export type SizePreset = 'original' | '3840' | '2048' | '1080' | 'custom';
@@ -76,7 +76,7 @@ function getWorker(): Worker {
   return worker;
 }
 
-function encodeInWorker(format: 'webp' | 'avif', quality: number, img: ImageData): Promise<ArrayBuffer> {
+export function encodeInWorker(format: WorkerFormat, quality: number, img: ImageData): Promise<ArrayBuffer> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
