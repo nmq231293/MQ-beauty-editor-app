@@ -16,11 +16,12 @@ import {
 } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { useTheme } from '../theme';
-import { NEUTRAL_EDIT } from '../editor/editState';
+import { isNeutral, NEUTRAL_EDIT } from '../editor/editState';
 import type { Photo } from '../editor/photo';
 import { Renderer } from '../editor/renderer';
 import { useHistory } from '../editor/useHistory';
 import { AdjustPanel } from './AdjustPanel';
+import { ConfirmDialog } from './ConfirmDialog';
 import { ExportPanel } from './ExportPanel';
 import { Viewport, type ViewportHandle } from './Viewport';
 
@@ -47,6 +48,7 @@ export function Editor({ photo, onClose }: Props) {
   const [tab, setTab] = useState<Tab>('adjust');
   const [comparing, setComparing] = useState(false);
   const [glError, setGlError] = useState<string | null>(null);
+  const [confirmClose, setConfirmClose] = useState(false);
 
   // One renderer per photo; GPU memory is released when the photo closes.
   useEffect(() => {
@@ -87,10 +89,9 @@ export function Editor({ photo, onClose }: Props) {
     return () => removeEventListener('keydown', onKey);
   }, [history.undo, history.redo]);
 
-  const close = () => {
-    if (history.canUndo && !confirm(t('editor.closeConfirm'))) return;
-    onClose();
-  };
+  // Ask only when there is something to lose (edits applied, or edits that redo could bring back).
+  const dirty = !isNeutral(history.committed) || history.canRedo;
+  const close = () => (dirty ? setConfirmClose(true) : onClose());
 
   const current = TABS.find((x) => x.id === tab)!;
 
@@ -165,6 +166,18 @@ export function Editor({ photo, onClose }: Props) {
           })}
         </nav>
       </div>
+
+      {confirmClose && (
+        <ConfirmDialog
+          title={t('editor.closeTitle')}
+          message={t('editor.closeConfirm')}
+          confirmLabel={t('editor.discard')}
+          cancelLabel={t('editor.keepEditing')}
+          danger
+          onConfirm={onClose}
+          onCancel={() => setConfirmClose(false)}
+        />
+      )}
     </div>
   );
 }

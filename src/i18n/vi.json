@@ -47,7 +47,7 @@
   "editor.compareHint": "Nhấn giữ để xem ảnh gốc",
   "editor.original": "Ảnh gốc",
   "editor.glError": "Không khởi động được bộ xử lý đồ hoạ: {msg}",
-  "editor.closeConfirm": "Đóng ảnh này? Các chỉnh sửa sẽ bị mất.",
+  "editor.closeConfirm": "Đóng ảnh này sẽ xoá những chỉnh sửa chưa được xuất.",
   "adjust.exposure": "Độ sáng",
   "adjust.contrast": "Tương phản",
   "adjust.saturation": "Độ bão hoà",
@@ -100,5 +100,8 @@
   "theme.name.forest": "Rừng xanh",
   "theme.name.elite": "Thượng lưu",
   "export.qualityHint": "Dưới 90, chi tiết nhỏ và kết cấu da bắt đầu bị mềm đi. Ảnh chân dung nên để 90–100.",
-  "home.soon": "Sắp ra mắt"
+  "home.soon": "Sắp ra mắt",
+  "editor.closeTitle": "Bỏ các chỉnh sửa?",
+  "editor.discard": "Bỏ",
+  "editor.keepEditing": "Tiếp tục chỉnh"
 }

@@ -625,3 +625,33 @@ svg { flex-shrink: 0; }
 .result p { margin: 0 0 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .row-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .row-buttons > * { flex: 1; }
+
+/* Dialog */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 0.45);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  animation: fade-in 0.15s ease;
+}
+.dialog {
+  width: min(360px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 22px 20px 18px;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.35);
+  animation: pop-in 0.18s ease;
+}
+.dialog h2 { font-family: var(--font-display); font-size: 1.15rem; margin: 0 0 8px; }
+.dialog p { margin: 0 0 18px; color: var(--muted); line-height: 1.5; font-size: 0.95rem; }
+.dialog-actions { display: flex; gap: 10px; }
+.dialog-actions > * { flex: 1; min-height: 46px; }
+.primary.danger { background: var(--danger); color: #fff; box-shadow: none; }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.94); } }

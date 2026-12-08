@@ -11,7 +11,7 @@ const jobs = [
   ['apple-touch-icon-180.png', 180],
 ];
 for (const [name, size] of jobs) {
-  await sharp(svg, { density: 384 }).resize(size, size).flatten({ background: '#ff7aa2' }).png().toFile(`${out}/${name}`);
+  await sharp(svg, { density: 384 }).resize(size, size).flatten({ background: '#ffb3cf' }).png().toFile(`${out}/${name}`);
   console.log('wrote', name);
 }
 await sharp(svg, { density: 96 }).resize(32, 32).png().toFile('public/favicon-32.png');

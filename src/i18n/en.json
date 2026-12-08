@@ -47,7 +47,7 @@
   "editor.compareHint": "Hold to see the original",
   "editor.original": "Original",
   "editor.glError": "The graphics engine could not start: {msg}",
-  "editor.closeConfirm": "Close this photo? Your edits will be lost.",
+  "editor.closeConfirm": "Closing this photo removes the edits you haven't exported.",
   "adjust.exposure": "Brightness",
   "adjust.contrast": "Contrast",
   "adjust.saturation": "Saturation",
@@ -100,5 +100,8 @@
   "theme.name.forest": "Forest",
   "theme.name.elite": "Elite",
   "export.qualityHint": "Below 90, fine detail and skin texture start to soften. 90–100 is best for portraits.",
-  "home.soon": "Coming soon"
+  "home.soon": "Coming soon",
+  "editor.closeTitle": "Discard your edits?",
+  "editor.discard": "Discard",
+  "editor.keepEditing": "Keep editing"
 }

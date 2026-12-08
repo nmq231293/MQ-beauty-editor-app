@@ -9,7 +9,7 @@ Test devices: iPhone 12 (baseline), iPhone 14 Pro Max
 | # | Phase | Status | Model / effort | Notes |
 | --- | --- | --- | --- | --- |
 | 0 | Setup | Done | Sonnet 5.5 / medium | All 10 checklist items pass on both iPhones (2026-12-08) |
-| 1 | Core editor | Testing on iPhone | Sonnet 5.5 / medium | v0.1.0 passes on 14 Pro Max; v0.2.0 (UI refresh, themes, encoder quality) to test; iPhone 12 not tested yet |
+| 1 | Core editor | Testing on iPhone | Sonnet 5.5 / medium | v0.2.0 smooth on iPhone 12 incl. 48 MP; v0.2.1 (in-app close confirmation, new icon) to test on both |
 | 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | |
 | 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -45,6 +45,9 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-08 | Themes: 8 colour themes (Rose default, Girly, Cute, Ocean, Noble, Masculine, Forest, Elite) × Light/Dark/Auto; backgrounds tinted from the accent with CSS color-mix; heading fonts Playfair Display (Noble, Elite) and Baloo 2 (Cute), both with Vietnamese |
 | 2026-12-08 | Icons: lucide-react (ISC licence), bundled for offline |
 | 2026-12-08 | Tool panels: one tool row + one slider (compact) to keep the photo large; Export panel may use up to 52% of the height |
+| 2026-12-08 | HDR export is feasible by gain-map passthrough (read the original's gain map, apply the same edits to it, write JPEG with ISO 21496-1 metadata), not by HDR canvas (Safari's float16 2D canvas readback is still in progress). Needs a design session (Opus 5.5 high) before building; candidate slot: new phase after Phase 2 so warps are known |
+| 2026-12-08 | Close confirmation is an in-app dialog (native confirm() behaved differently on the two iPhones). Shown when edits are applied or can be redone. Closing the app from the app switcher cannot be intercepted |
+| 2026-12-08 | New app icon: kawaii compact mirror with bow, blush and sparkles on a peach-pink-lilac gradient (assets/icon.svg, PNGs via scripts/make-icons.mjs) |
 | 2026-12-08 | Temporary Adjust tab (brightness, contrast, saturation, warmth) to exercise the render pipeline and undo/redo until beauty tools exist |
 
 ## Changelog
@@ -53,6 +56,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-08 | 1 | v0.2.1: in-app "Discard your edits?" dialog replaces confirm(); new cute app icon and favicon |
 | 2026-12-08 | 1 | v0.2.0: UI refresh (icons, gradients, glass bars), theme picker + light/dark toggle (home and editor), compact Adjust panel, JPEG default quality 95 with hint below 90, WebP sharp YUV, AVIF 4:4:4 at quality ≥ 85, offline toast auto-hides |
 | 2026-12-08 | 1 | v0.1.0: import (JPEG/PNG/HEIC/WebP/AVIF, EXIF orientation, downscale), WebGL2 renderer, pinch zoom/pan + double-tap, undo/redo (edit states), hold-to-compare, Adjust sliders (tap number to type), export panel (4 formats, quality, size presets, metadata, size estimate, share sheet / download) |
 | 2026-12-08 | 0 | Phase 0 done: update prompt and persistent storage confirmed on both iPhones |
@@ -103,6 +107,10 @@ Record the checklist run per phase and device here (pass/fail, date, notes).
 ### Phase 1 – iPhone 14 Pro Max, v0.1.0, 2026-12-08
 
 All checklist items pass (reported by user). JPEG and PNG exports show the Display P3 profile; WebP and AVIF show sRGB (as designed). Feedback: export looks less bright and lower quality than the original (HDR + compression, see open issues); Adjust panel too tall; UI looked plain; wants themes and a light/dark button; asked for HEIC export (not possible, see decisions).
+
+### Phase 1 – iPhone 12, v0.2.0, 2026-12-08
+
+Works smoothly, including a 48 MP photo (reported by user). On 14 Pro Max the close confirmation did not appear while it did on iPhone 12; replaced by an in-app dialog in v0.2.1.
 
 ### Phase 1 – iPhone 12 and iPhone 14 Pro Max
 
