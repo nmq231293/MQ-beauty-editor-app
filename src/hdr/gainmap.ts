@@ -25,7 +25,7 @@ export interface GainMapInfo {
   height: number;
   /** Metadata of the normalised map (Apple maps are converted to this form on decode). */
   metadata: GainMapMetadata;
-  /** Apple linear headroom and where it came from ('makernote-33': tag 48 missing, taken as 0). */
+  /** Apple linear headroom and where it came from. */
   appleHeadroom: number | null;
   headroomSource: HeadroomSource;
   /** EXIF orientation still to apply after the browser decoded the gain map (1 = none). */
@@ -44,15 +44,16 @@ export interface GainMapInfo {
   jpeg?: { offset: number; size: number };
 }
 
-export type HeadroomSource = 'xmp' | 'makernote' | 'makernote-33' | null;
+export type HeadroomSource = 'xmp' | 'makernote' | null;
 
 /**
- * Apple headroom from MakerNote 33/48. Portrait-mode shots carry no tag 48 but Photos
- * still shows them in HDR, so a missing tag 48 counts as 0 (decision 2026-12-08).
+ * Apple headroom from MakerNote 33/48. Without tag 48 (Portrait mode: 33 = 0, no 48)
+ * Photos shows the original without HDR (side-by-side check on the 14 Pro Max,
+ * 2026-12-09), so such photos are treated as SDR. This reverses the session 1 guess.
  */
 function makerNoteHeadroom(exif: { apple33: number | null; apple48: number | null } | null): { headroom: number; src: HeadroomSource } | null {
-  if (exif?.apple33 == null) return null;
-  return { headroom: appleHeadroom(exif.apple33, exif.apple48 ?? 0), src: exif.apple48 != null ? 'makernote' : 'makernote-33' };
+  if (exif?.apple33 == null || exif.apple48 == null) return null;
+  return { headroom: appleHeadroom(exif.apple33, exif.apple48), src: 'makernote' };
 }
 
 export interface ProbeResult {
@@ -154,8 +155,9 @@ function probeHeic(b: Uint8Array): ProbeResult {
       xmpVersion: ax?.version ?? null,
       xmpHeadroom: ax?.headroom ?? null,
       makerHeadroom: mn?.headroom ?? null,
-      makerSource: mn?.src ?? null,
+      makerNote: exif ? { tag33: exif.apple33, tag48: exif.apple48 } : null,
     };
+    if (!headroom) report.skipped = 'Apple gain map without XMP headroom or MakerNote tag 48: treated as SDR, as Photos does';
     if (!kind && headroom && headroom > 1) {
       gmId = appleId;
       kind = 'apple';

@@ -10,7 +10,7 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | --- | --- | --- | --- | --- |
 | 0 | Setup | Done | Sonnet 5.5 / medium | All 10 checklist items pass on both iPhones (2026-12-08) |
 | 1 | Core editor | Done | Sonnet 5.5 / medium | v0.2.1 accepted on iPhone 12 and 14 Pro Max (2026-12-08) |
-| 1b | HDR export (gain maps) | Testing on iPhone (v0.4.1: colour fix after first 14 Pro Max test) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; phone checklist below |
+| 1b | HDR export (gain maps) | Done 2026-12-09 on 14 Pro Max (v0.4.2); 12 Pro Max checks deferred (user's decision) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; preview speed decision moved to Phase 2 |
 | 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | Gain map warped by the same field |
 | 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -69,6 +69,10 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-08 | Colour pipeline made independent of the browser's WebGL colour handling: texture upload from `getImageData` (raw working-space numbers, no `unpackColorSpace`), export readback with `readPixels` + `putImageData` into a P3 2D canvas. A startup probe checks whether a P3 WebGL buffer is honoured (clear to P3 204/51/51, read back through a P3 2D canvas); if not, the on-screen renderer uses an sRGB buffer and converts P3 → sRGB in the shader (very saturated out-of-sRGB colours clip on screen only). Test hook: localStorage `be.forceSrgbBuffer` = 1 |
 | 2026-12-08 | `test-photos/` in the project folder is git-ignored: originals for debugging can be placed there without being pushed |
 | 2026-12-08 | Version 0.4.1 |
+| 2026-12-09 | Apple gain map without MakerNote tag 48 (and no XMP headroom) is treated as SDR. Side-by-side on the 14 Pro Max: Photos shows a Portrait-mode original (tag 33 = 0, no tag 48) like the SDR export, while our 1.8-stop fallback made the export brighter than the original. Reverses the 2026-12-08 fallback |
+| 2026-12-09 | Phase 1b accepted on the 14 Pro Max; the 12 Pro Max checks are deferred (user's decision: fix later if anything shows up) |
+| 2026-12-09 | HDR preview speed: the WebGL→WebGPU copy costs ~40 ms median (p90 81 ms) per slider frame on the 14 Pro Max for a 2560 px working image, so slider drags with HDR on run at ~15–25 fps. Decide at the start of Phase 2 (Opus high): render the display path in WebGPU (no copy; colour pass and warps in WGSL), or keep WebGL2 and copy at screen size / on release |
+| 2026-12-09 | Version 0.4.2 |
 
 ## Changelog
 
@@ -76,6 +80,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 1b | v0.4.2: Portrait-mode photos without tag 48 export as SDR (match Photos); Phase 1b done on the 14 Pro Max |
 | 2026-12-08 | 1b | v0.4.1: fix duller colours in exports on iPhone (P3 pixels treated as sRGB in Safari's WebGL path; reds 174/96/85 came out 165/101/90); raw pixel upload/readback + colour probe; `test-photos/` git-ignored |
 | 2026-12-08 | 1b | v0.4.0: Keep HDR export (JPEG, gain map resized with the export, EXIF before assembly), tag-48 fallback (`makernote-33`), live WebGPU HDR preview with HDR button and debug timings, HEIC rebuild route removed, HDR note replaced by HDR toggle/notes in EN and VI |
 | 2026-12-08 | 1b | v0.3.0: gain-map library (`src/hdr/`), HDR lab under App status (debug only), gain map probed at import (logged, not yet used), grayscale JPEG encoder in the worker, favicon path fix |
@@ -103,7 +108,10 @@ Newest first. One line per change, with the phase.
 - HDR preview uses weight 1: browsers do not report the screen's current HDR headroom, so highlights above it clip, where Photos scales the gain down smoothly. The preview can look slightly harsher than Photos in the brightest areas; the exported file is unaffected.
 - HDR preview cost per frame on iPhone is not yet measured. In headless Chrome (software GPU) the WebGL→WebGPU copy is a CPU readback (~1 s), so it says nothing about Safari. If the phones show a slow copy, the fallback is to run the colour pass in WebGPU directly or copy only on slider release.
 - Size estimate ignores the gain map (adds about 1–2% to a 12 MP JPEG).
-- Not yet known on Safari: whether the colour probe reports the P3 WebGL buffer as honoured (`[color]` line in eruda). If not, the editor screen clips colours outside sRGB (exports are exact either way).
+- Safari (14 Pro Max) honours the P3 WebGL buffer (`[color]` probe 204/51/51), so the v0.4.0 colour loss came from the upload or copy step that v0.4.1 bypasses. The sRGB fallback stays for other browsers.
+- HDR preview copy ~40 ms per slider frame on the 14 Pro Max (see decisions; Phase 2).
+- 12 Pro Max not tested for Phase 1b (deferred).
+- The phones run iOS 27.2.1 (EXIF Software); Safari's user agent reports a frozen 18.x version, so earlier notes saying "iOS 18.7" came from the user agent.
 - Raw upload/readback adds a `getImageData` of the working image when a photo opens (~20 MB transient at 2560 px) and of the full-size source on Original exports (~48 MB transient at 12 MP).
 - HDR preview samples the working image without mipmaps; at fit zoom it may alias slightly more than the SDR canvas.
 
@@ -206,7 +214,23 @@ Works smoothly, including a 48 MP photo (reported by user). On 14 Pro Max the cl
 
 Reported by the user: HDR export works and looks better than the SDR export, but less good than the original: face less bright, red phone case less red. Analysis of the three files (as received through the chat, which re-encodes to 1512×2016 and drops gain maps): SDR brightness of the export equals the original within 0.01 stop; colours are desaturated in exactly the way P3 numbers interpreted as sRGB would be (predicted red case 165/101/90, measured 165/101/90). Cause: Safari's WebGL canvas colour handling (P3 buffer treated as sRGB at one step). Fixed in v0.4.1; in headless Chrome the export now matches the source exactly (PNG, max difference 0), also with the Safari behaviour forced. HDR brightness of the export versus the original could not be checked from these files (gain maps removed in transit).
 
-### Phase 1b – iPhone 12 Pro Max and iPhone 14 Pro Max (v0.4.1, to fill in)
+### Phase 1b – iPhone 14 Pro Max, v0.4.1, 2026-12-09
+
+Originals and exports copied to `test-photos/` (git-ignored) and analysed in the cloud workspace (pillow-heif/libheif 1.23.7, libultrahdr 2.0.2).
+
+| Check | Result |
+| --- | --- |
+| Colour: original HEIC (IMG_6631) vs HDR export (6675) vs SDR export (6676), raw P3 values | Pass: identical in every region (reddest block 218/66/60 in all three; mean difference 0.8/255 = JPEG noise). The v0.4.0 desaturation is gone |
+| HDR: our export decoded by libultrahdr vs Apple's formula on the original gain map (headroom 3.477 from MakerNote 33 = 0.5, 48 ≈ 0.0001) | Pass: mean boost 0.295 vs 0.295 stop on bright pixels; median error 0.005 stop, p99 0.03; isolated max 0.39 at sharp edges of the half-resolution map (upsampling convention) |
+| Export carries EXIF + gain map (keep metadata on), libultrahdr reads it | Pass |
+| Portrait mode (IMG_6678, tag 33 = 0, no tag 48): original vs our HDR export (6679) | Fail in v0.4.1: export brighter than the original, which Photos shows like SDR. Fixed in v0.4.2 (treated as SDR) |
+| HDR button, toggling, zoom/pan with the preview | Pass (user) |
+| HDR preview timing while dragging Brightness | 40 ms/frame median, copy 40 ms, p90 81 ms (copy path `canvas`) |
+| HDR time added to a 12 MP export ("+x s") | ~0.01 s shown (target < 1.5 s): pass |
+| `[color]` probe | P3 buffer honoured (204, 51, 51) |
+| 12 Pro Max | Deferred |
+
+### Phase 1b – iPhone 12 Pro Max (v0.4.x, deferred)
 
 Turn debug on (tap the version 5 times) to see the HDR timing overlay and `[export]` / `[hdr]` lines in eruda.
 
