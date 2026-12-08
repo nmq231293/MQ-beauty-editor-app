@@ -22,11 +22,14 @@ self.onmessage = async (e: MessageEvent<EncodeRequest>) => {
     let bytes: ArrayBuffer;
     if (format === 'webp') {
       const { default: encode } = await import('@jsquash/webp/encode');
-      bytes = await encode(data, { quality, method: 4 });
+      // sharp YUV keeps colour edges crisp (lips, eyes) at the cost of a slower encode.
+      bytes = await encode(data, { quality, method: 4, use_sharp_yuv: 1 });
     } else {
       const { default: encode } = await import('@jsquash/avif/encode');
-      // cq-level style quality; speed 8 keeps phone encodes in seconds, not minutes.
-      bytes = await encode(data, { quality, speed: 8, subsample: 1 });
+      // High quality: full-resolution colour (4:4:4). Lower: 4:2:0 with sharp YUV.
+      // Speed 8 keeps phone encodes in seconds, not minutes.
+      const full = quality >= 85;
+      bytes = await encode(data, { quality, speed: 8, subsample: full ? 3 : 1, enableSharpYUV: !full });
     }
     const res: EncodeResponse = { id, ok: true, bytes, ms: performance.now() - t0 };
     (self as unknown as Worker).postMessage(res, [bytes]);

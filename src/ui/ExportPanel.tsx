@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Download, Loader2, Share } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import type { EditState } from '../editor/editState';
 import type { Photo } from '../editor/photo';
@@ -34,7 +35,7 @@ interface Settings {
   strip: boolean;
 }
 
-const DEFAULTS: Settings = { format: 'jpeg', quality: 90, preset: 'original', custom: 1600, strip: true };
+const DEFAULTS: Settings = { format: 'jpeg', quality: 95, preset: 'original', custom: 1600, strip: true };
 
 function loadSettings(): Settings {
   try {
@@ -158,6 +159,7 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
       ) : (
         <p className="muted small">{t('export.pngLossless')}</p>
       )}
+      {info.lossy && s.quality < 90 && <p className="muted small">{t('export.qualityHint')}</p>}
 
       <div className="field">
         <span className="field-label">{t('export.size')}</span>
@@ -196,10 +198,12 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
       {photo.exif?.hasLocation && s.strip && <p className="muted small">{t('export.locationRemoved')}</p>}
 
       <p className="estimate">
-        {t('export.estimate')}: <strong>{estimate === null ? '…' : `≈ ${formatBytes(estimate, lang)}`}</strong>
+        <span>{t('export.estimate')}</span>
+        <strong>{estimate === null ? '…' : `≈ ${formatBytes(estimate, lang)}`}</strong>
       </p>
 
       <button className="primary block" onClick={run} disabled={busy}>
+        {busy ? <Loader2 size={18} className="spin" /> : <Download size={18} />}
         {busy ? t(`export.stage.${stage}` as MessageKey) : t('export.run')}
       </button>
 
@@ -219,9 +223,11 @@ export function ExportPanel({ photo, edit, displayCanvas }: Props) {
           </p>
           <div className="row-buttons">
             <button className="primary" onClick={share}>
+              <Share size={18} />
               {t('export.save')}
             </button>
             <button className="ghost" onClick={download}>
+              <Download size={18} />
               {t('export.download')}
             </button>
           </div>

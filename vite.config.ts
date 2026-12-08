@@ -40,7 +40,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,json,wasm}'],
         // eruda is only loaded with ?debug=1; the multi-threaded AVIF encoder needs
         // cross-origin isolation, which GitHub Pages cannot provide. Keep both out of the precache.
-        globIgnores: ['**/eruda-*.js', '**/avif_enc_mt*'],
+        globIgnores: ['**/eruda-*.js', '**/avif_enc_mt*', '**/*-cyrillic-*', '**/*-devanagari-*'],
         // AVIF encoder WASM is ~3.5 MB.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         navigateFallback: `${BASE}index.html`,

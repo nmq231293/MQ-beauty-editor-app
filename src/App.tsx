@@ -1,5 +1,22 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ImagePlus,
+  Info,
+  Languages,
+  Moon,
+  Palette,
+  PersonStanding,
+  Scissors,
+  Smile,
+  Sparkles,
+  Sun,
+  SunMoon,
+} from 'lucide-react';
 import { LANGS, useI18n, type MessageKey } from './i18n';
+import { useTheme } from './theme';
+import { THEMES, type Mode } from './theme/themes';
 import { usePwa } from './pwa/usePwa';
 import { isDebugEnabled } from './debug/eruda';
 import { freeCanvas } from './editor/canvas';
@@ -11,12 +28,22 @@ const ACCEPT = 'image/*,.heic,.heif,.avif,.webp';
 
 export function App() {
   const { t, lang, setLang } = useI18n();
+  const { theme, mode, resolved, setTheme, setMode, toggleDark } = useTheme();
   const pwa = usePwa();
   const [debug] = useState(isDebugEnabled);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<MessageKey | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  // The "works offline" note is informational; hide it after a few seconds.
+  const { offlineReadyToast, dismissOfflineToast } = pwa;
+  useEffect(() => {
+    if (!offlineReadyToast) return;
+    const id = setTimeout(dismissOfflineToast, 4000);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offlineReadyToast]);
 
   const storageLabel =
     pwa.persisted === null ? t('status.storageUnknown') : pwa.persisted ? t('status.storageGranted') : t('status.storageNotGranted');
@@ -57,26 +84,39 @@ export function App() {
       ) : (
         <div className="app">
           <header className="topbar">
-            <h1 className="title">{t('app.name')}</h1>
-            <div className="segmented" role="radiogroup" aria-label={t('settings.language')}>
-              {LANGS.map((l) => (
-                <button
-                  key={l.code}
-                  role="radio"
-                  aria-checked={lang === l.code}
-                  className={lang === l.code ? 'active' : ''}
-                  onClick={() => setLang(l.code)}
-                >
-                  {l.code.toUpperCase()}
-                </button>
-              ))}
+            <div className="brand">
+              <img src={`${import.meta.env.BASE_URL}icons/icon-192.png`} alt="" />
+              <h1 className="title">{t('app.name')}</h1>
+            </div>
+            <div className="topbar-actions">
+              <button className="icon-btn soft" onClick={toggleDark} aria-label={t('theme.toggleDark')}>
+                {resolved === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
+              </button>
+              <div className="segmented" role="radiogroup" aria-label={t('settings.language')}>
+                {LANGS.map((l) => (
+                  <button
+                    key={l.code}
+                    role="radio"
+                    aria-checked={lang === l.code}
+                    className={lang === l.code ? 'active' : ''}
+                    onClick={() => setLang(l.code)}
+                  >
+                    {l.code.toUpperCase()}
+                  </button>
+                ))}
+              </div>
             </div>
           </header>
 
           <main className="content">
             <section className="hero">
+              <div className="hero-art">
+                <Sparkles size={44} strokeWidth={1.6} />
+              </div>
+              <h2>{t('home.headline')}</h2>
               <p className="tagline">{t('app.tagline')}</p>
-              <button className="primary" onClick={() => fileInput.current?.click()} disabled={loading}>
+              <button className="primary big" onClick={() => fileInput.current?.click()} disabled={loading}>
+                <ImagePlus size={20} />
                 {loading ? t('home.loading') : t('home.open')}
               </button>
               <p className="muted small">{t('home.formats')}</p>
@@ -84,8 +124,75 @@ export function App() {
               {pwa.displayMode === 'browser' && <p className="hint">{t('install.hint')}</p>}
             </section>
 
+            <section className="features" aria-label={t('home.features')}>
+              {(
+                [
+                  [Smile, 'tabs.face'],
+                  [PersonStanding, 'tabs.body'],
+                  [Scissors, 'tabs.hair'],
+                ] as const
+              ).map(([Icon, label]) => (
+                <div className="feature" key={label}>
+                  <span className="feature-icon">
+                    <Icon size={20} />
+                  </span>
+                  {t(label)}
+                  <span className="soon">{t('home.soon')}</span>
+                </div>
+              ))}
+            </section>
+
             <section className="card">
-              <h2>{t('settings.title')}</h2>
+              <h2>
+                <Palette size={18} className="card-icon" />
+                {t('theme.title')}
+              </h2>
+              <div className="segmented wide" style={{ '--n': 3 } as React.CSSProperties} role="radiogroup">
+                {(
+                  [
+                    ['light', Sun],
+                    ['dark', Moon],
+                    ['system', SunMoon],
+                  ] as const
+                ).map(([m, Icon]) => (
+                  <button
+                    key={m}
+                    role="radio"
+                    aria-checked={mode === m}
+                    className={mode === m ? 'active' : ''}
+                    onClick={() => setMode(m as Mode)}
+                  >
+                    <Icon size={16} />
+                    {t(`theme.mode.${m}` as MessageKey)}
+                  </button>
+                ))}
+              </div>
+              <div className="themes" role="radiogroup" aria-label={t('theme.title')}>
+                {THEMES.map((th) => {
+                  const a = th[resolved];
+                  return (
+                    <button
+                      key={th.id}
+                      role="radio"
+                      aria-checked={theme.id === th.id}
+                      className={`theme-swatch${theme.id === th.id ? ' active' : ''}`}
+                      onClick={() => setTheme(th.id)}
+                    >
+                      <span className="theme-dot" style={{ background: `linear-gradient(135deg, ${a.accent}, ${a.accent2})`, color: a.onAccent }}>
+                        {theme.id === th.id && <Check size={20} strokeWidth={3} />}
+                      </span>
+                      {t(`theme.name.${th.id}` as MessageKey)}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="card">
+              <h2>
+                <Languages size={18} className="card-icon" />
+                {t('settings.title')}
+              </h2>
               <label className="row">
                 <span>{t('settings.language')}</span>
                 <select value={lang} onChange={(e) => setLang(e.target.value as typeof lang)}>
@@ -99,24 +206,30 @@ export function App() {
             </section>
 
             <section className="card">
-              <h2>{t('status.title')}</h2>
-              <dl className="status">
-                <dt>{t('status.version')}</dt>
-                <dd>{__APP_VERSION__}</dd>
-                <dt>{t('status.build')}</dt>
-                <dd>
-                  {__BUILD_SHA__} · {new Date(__BUILD_TIME__).toLocaleString(lang)}
-                </dd>
-                <dt>{t('status.displayMode')}</dt>
-                <dd>{pwa.displayMode === 'standalone' ? t('status.standalone') : t('status.browser')}</dd>
-                <dt>{t('status.network')}</dt>
-                <dd>{pwa.online ? t('status.online') : t('status.offline')}</dd>
-                <dt>{t('status.offlineReady')}</dt>
-                <dd>{pwa.offlineCapable ? t('status.offlineReadyYes') : t('status.offlineReadyNo')}</dd>
-                <dt>{t('status.storage')}</dt>
-                <dd>{storageLabel}</dd>
-              </dl>
-              {debug && <p className="muted small">{t('debug.on')}</p>}
+              <details>
+                <summary>
+                  <Info size={18} className="card-icon" />
+                  {t('status.title')}
+                  <ChevronDown size={18} className="chev" />
+                </summary>
+                <dl className="status">
+                  <dt>{t('status.version')}</dt>
+                  <dd>{__APP_VERSION__}</dd>
+                  <dt>{t('status.build')}</dt>
+                  <dd>
+                    {__BUILD_SHA__} · {new Date(__BUILD_TIME__).toLocaleString(lang)}
+                  </dd>
+                  <dt>{t('status.displayMode')}</dt>
+                  <dd>{pwa.displayMode === 'standalone' ? t('status.standalone') : t('status.browser')}</dd>
+                  <dt>{t('status.network')}</dt>
+                  <dd>{pwa.online ? t('status.online') : t('status.offline')}</dd>
+                  <dt>{t('status.offlineReady')}</dt>
+                  <dd>{pwa.offlineCapable ? t('status.offlineReadyYes') : t('status.offlineReadyNo')}</dd>
+                  <dt>{t('status.storage')}</dt>
+                  <dd>{storageLabel}</dd>
+                </dl>
+                {debug && <p className="muted small">{t('debug.on')}</p>}
+              </details>
             </section>
           </main>
         </div>

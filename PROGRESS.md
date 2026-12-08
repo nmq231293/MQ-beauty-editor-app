@@ -9,7 +9,7 @@ Test devices: iPhone 12 (baseline), iPhone 14 Pro Max
 | # | Phase | Status | Model / effort | Notes |
 | --- | --- | --- | --- | --- |
 | 0 | Setup | Done | Sonnet 5.5 / medium | All 10 checklist items pass on both iPhones (2026-12-08) |
-| 1 | Core editor | Testing on iPhone | Sonnet 5.5 / medium | Code done 2026-12-08 (v0.1.0); headless Chrome tests pass |
+| 1 | Core editor | Testing on iPhone | Sonnet 5.5 / medium | v0.1.0 passes on 14 Pro Max; v0.2.0 (UI refresh, themes, encoder quality) to test; iPhone 12 not tested yet |
 | 2 | Warp engine + tool stacking | Not started | Opus 5.5 / high | |
 | 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -40,6 +40,11 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-08 | Original file kept as a Blob; exports above the working size decode it again (no full-res pixels kept in memory) |
 | 2026-12-08 | Export: JPEG/PNG via canvas (Display P3 with ICC, automatic sRGB fallback if no profile was embedded); WebP/AVIF via jSquash in a worker, converted to sRGB. AVIF speed 8, single-thread (Pages has no cross-origin isolation) |
 | 2026-12-08 | Metadata: stripped by default; "keep" only possible for JPEG→JPEG (EXIF copied, orientation reset to 1) |
+| 2026-12-08 | No HEIC export: browsers have no HEVC still-image encoder, and an HEVC WASM encoder would be large, slow and patent-encumbered. AVIF (same HEIF container family, opens in iOS Photos) is the recommended small-file format |
+| 2026-12-08 | HDR: Safari 26 can display HDR photos, but canvas export is SDR only, so iPhone HDR brightness can't be kept on export (limitation; revisit if browsers add HDR canvas readback) |
+| 2026-12-08 | Themes: 8 colour themes (Rose default, Girly, Cute, Ocean, Noble, Masculine, Forest, Elite) × Light/Dark/Auto; backgrounds tinted from the accent with CSS color-mix; heading fonts Playfair Display (Noble, Elite) and Baloo 2 (Cute), both with Vietnamese |
+| 2026-12-08 | Icons: lucide-react (ISC licence), bundled for offline |
+| 2026-12-08 | Tool panels: one tool row + one slider (compact) to keep the photo large; Export panel may use up to 52% of the height |
 | 2026-12-08 | Temporary Adjust tab (brightness, contrast, saturation, warmth) to exercise the render pipeline and undo/redo until beauty tools exist |
 
 ## Changelog
@@ -48,6 +53,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-08 | 1 | v0.2.0: UI refresh (icons, gradients, glass bars), theme picker + light/dark toggle (home and editor), compact Adjust panel, JPEG default quality 95 with hint below 90, WebP sharp YUV, AVIF 4:4:4 at quality ≥ 85, offline toast auto-hides |
 | 2026-12-08 | 1 | v0.1.0: import (JPEG/PNG/HEIC/WebP/AVIF, EXIF orientation, downscale), WebGL2 renderer, pinch zoom/pan + double-tap, undo/redo (edit states), hold-to-compare, Adjust sliders (tap number to type), export panel (4 formats, quality, size presets, metadata, size estimate, share sheet / download) |
 | 2026-12-08 | 0 | Phase 0 done: update prompt and persistent storage confirmed on both iPhones |
 | 2026-12-08 | 0 | First Pages deploy (7b01df4); iPhone test results recorded |
@@ -61,7 +67,8 @@ Newest first. One line per change, with the phase.
 
 - Size estimate encodes a 640 px copy and scales by pixel count, so it usually overestimates (headless test: 91 KB estimate vs 56 KB actual on a flat synthetic image). Record estimate vs actual on real photos (logged as `[export] … (estimate …)` with ?debug=1) to calibrate.
 - Not yet verified on Safari: whether a Display P3 canvas JPEG/PNG gets an ICC profile (the app falls back to sRGB if not; the result card shows which one was used).
-- Precache grew to ~4.6 MB (AVIF encoder WASM 3.5 MB) so export works offline.
+- Pipeline fidelity (headless Chrome, 12 MP detailed test image, no edits, colour-managed comparison): PNG 53 dB, JPEG q100 45 dB, AVIF q90 43 dB (was 41), WebP q90 39 dB (was 38); mean colour shift about 0. The render pipeline does not lose brightness; visible loss on iPhone comes from HDR being dropped and from compression.
+- Precache grew to ~4.7 MB (AVIF encoder WASM 3.5 MB) so export works offline.
 
 ## Test results
 
@@ -92,6 +99,10 @@ Record the checklist run per phase and device here (pass/fail, date, notes).
 | JPEG/PNG carry a Display P3 ICC profile (Chrome) | Pass |
 | Strip metadata: no EXIF; keep metadata (JPEG→JPEG): EXIF + GPS kept, orientation 1, still upright | Pass |
 | Vietnamese export panel and 5-tab toolbar not clipped at 390 pt width | Pass |
+
+### Phase 1 – iPhone 14 Pro Max, v0.1.0, 2026-12-08
+
+All checklist items pass (reported by user). JPEG and PNG exports show the Display P3 profile; WebP and AVIF show sRGB (as designed). Feedback: export looks less bright and lower quality than the original (HDR + compression, see open issues); Adjust panel too tall; UI looked plain; wants themes and a light/dark button; asked for HEIC export (not possible, see decisions).
 
 ### Phase 1 – iPhone 12 and iPhone 14 Pro Max
 
