@@ -37,15 +37,21 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,json}'],
-        // eruda is only loaded with ?debug=1; keep it out of the offline precache.
-        globIgnores: ['**/eruda-*.js'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,json,wasm}'],
+        // eruda is only loaded with ?debug=1; the multi-threaded AVIF encoder needs
+        // cross-origin isolation, which GitHub Pages cannot provide. Keep both out of the precache.
+        globIgnores: ['**/eruda-*.js', '**/avif_enc_mt*'],
+        // AVIF encoder WASM is ~3.5 MB.
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         navigateFallback: `${BASE}index.html`,
         cleanupOutdatedCaches: true,
       },
       devOptions: { enabled: false },
     }),
   ],
+  // jSquash loads its WASM via import.meta.url; pre-bundling breaks those URLs.
+  optimizeDeps: { exclude: ['@jsquash/webp', '@jsquash/avif'] },
+  worker: { format: 'es' },
   build: {
     target: 'safari15',
     rollupOptions: {
