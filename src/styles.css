@@ -48,7 +48,7 @@
 :root[data-font='round'] { --font-display: 'Baloo 2', var(--font-body); }
 
 * { box-sizing: border-box; }
-html, body, #root { height: 100%; margin: 0; }
+html, body, #root { height: var(--app-h, 100%); margin: 0; } /* --app-h: src/pwa/viewportFix.ts */
 /* No double-tap page zoom (pinch is blocked in src/pwa/zoomGuard.ts). */
 html, body { touch-action: manipulation; }
 /* The page itself never scrolls; only inner panels do. No position: fixed here: in
@@ -336,7 +336,7 @@ svg { flex-shrink: 0; }
   position: fixed;
   left: 12px;
   right: 12px;
-  bottom: calc(var(--toolbar-h) + env(safe-area-inset-bottom) + 12px);
+  bottom: calc(var(--toolbar-h) + env(safe-area-inset-bottom) + 12px - var(--app-gap, 0px));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -353,7 +353,8 @@ svg { flex-shrink: 0; }
 
 .loading-overlay {
   position: fixed;
-  inset: 0;
+  inset: 0 0 auto;
+  height: var(--app-h, 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -660,7 +661,8 @@ svg { flex-shrink: 0; }
 /* Dialog */
 .dialog-backdrop {
   position: fixed;
-  inset: 0;
+  inset: 0 0 auto;
+  height: var(--app-h, 100%);
   z-index: 40;
   display: grid;
   place-items: center;

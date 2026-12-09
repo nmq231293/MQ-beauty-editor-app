@@ -2,18 +2,20 @@
 // backward map q(p) inside the brush circle, composed with the field so far:
 //   D'(p) = q(p) - p + D(q(p))
 // (the output at p now shows what the old output showed at q). Restore fades D to 0.
-// Push has two styles: Standard (dabs along the finger's path, effect builds up) and
-// Classic (one grab-and-move per stroke: the circle where the finger came down is
-// dragged by the whole start->finger vector, re-applied on every move).
+// Every tool has two styles. Standard: dabs along the finger's path, the effect builds
+// up. Classic: one effect per stroke, centred where the finger came down and re-applied
+// from the stroke's start state on every move. Classic Push drags that circle by the
+// whole start->finger vector; Classic Enlarge/Shrink/Restore take their amount from
+// how far the finger has moved from the start.
 // Strokes are stored as data (their dabs), so the field can be rebuilt exactly for
 // undo/redo; a snapshot of the field is kept every SNAPSHOT_EVERY strokes.
 import { WarpField, sampleInto } from './field';
 
 export type LiquifyTool = 'push' | 'bloat' | 'pinch' | 'restore';
 export const LIQUIFY_TOOLS: LiquifyTool[] = ['push', 'bloat', 'pinch', 'restore'];
-export type PushStyle = 'standard' | 'classic';
-/** What a stroke stores: a tool, with Classic push as its own kind. */
-export type StrokeKind = LiquifyTool | 'classic';
+export type BrushStyle = 'standard' | 'classic';
+/** What a stroke stores: the tool, prefixed with "classic-" for the Classic style. */
+export type StrokeKind = LiquifyTool | `classic-${LiquifyTool}`;
 /** Classic drags stop at this fraction of the radius (beyond it the warp would fold). */
 export const CLASSIC_MAX_DRAG = 0.9;
 
@@ -90,13 +92,13 @@ export class LiquifyLayer {
   }
 
   /**
-   * Classic push: the stroke is one move of the circle at (x0, y0) by (vx, vy).
-   * Each call replaces the previous move: restore that circle from the stroke's start
-   * state, then apply the new one.
+   * Classic style: the stroke is one effect at (x0, y0), with (a, b) = push vector or
+   * (amount, 0). Each call replaces the previous one: restore that circle from the
+   * stroke's start state, then apply the new effect.
    */
   drag(x0: number, y0: number, vx: number, vy: number): void {
     const s = this.live;
-    if (!s || s.tool !== 'classic' || !this.base) return;
+    if (!s || !s.tool.startsWith('classic-') || !this.base) return;
     const t0 = performance.now();
     x0 = Math.fround(x0);
     y0 = Math.fround(y0);
@@ -114,7 +116,7 @@ export class LiquifyLayer {
       }
     }
     s.dabs = [x0, y0, vx, vy];
-    this.apply('classic', s.radius, x0, y0, vx, vy);
+    this.apply(s.tool, s.radius, x0, y0, vx, vy);
     this.dabTimes.push(performance.now() - t0);
     if (this.dabTimes.length > 120) this.dabTimes.shift();
   }
@@ -124,7 +126,7 @@ export class LiquifyLayer {
     const s = this.live;
     this.live = null;
     if (!s || !s.dabs.length) return null;
-    if (s.tool === 'classic' && s.dabs[2] === 0 && s.dabs[3] === 0) {
+    if (s.tool.startsWith('classic-') && s.dabs[2] === 0 && s.dabs[3] === 0) {
       this.cancel();
       return null;
     }
@@ -202,7 +204,9 @@ export class LiquifyLayer {
     return x0 > x1 || y0 > y1 ? null : [x0, y0, x1, y1];
   }
 
-  private apply(tool: StrokeKind, radius: number, cx: number, cy: number, a: number, b: number): void {
+  private apply(kind: StrokeKind, radius: number, cx: number, cy: number, a: number, b: number): void {
+    // Classic Enlarge/Shrink/Restore use the same maths as one Standard dab.
+    const tool = kind === 'classic-push' ? kind : kind.startsWith('classic-') ? (kind.slice(8) as LiquifyTool) : kind;
     const f = this.field;
     const { n, fw, fh } = f;
     const cur = f.data;
@@ -236,7 +240,7 @@ export class LiquifyLayer {
         if (tool === 'push') {
           qx = px - w * a;
           qy = py - w * b;
-        } else if (tool === 'classic') {
+        } else if (tool === 'classic-push') {
           // Gustafsson's local translation warp (1993): the circle at c is dragged by
           // v = (a, b); weight ((R²-d²)/(R²-d²+|v|²))² keeps it fold-free for |v| < R.
           const e = R2 - r2 * R2;

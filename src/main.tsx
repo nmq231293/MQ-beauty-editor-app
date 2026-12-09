@@ -13,9 +13,11 @@ import { ThemeProvider, initTheme } from './theme';
 import { App } from './App';
 import { initDebug } from './debug/eruda';
 import { initZoomGuard } from './pwa/zoomGuard';
+import { initViewportFix } from './pwa/viewportFix';
 
 initTheme(); // before first paint: no flash of the wrong theme
 void initDebug();
+initViewportFix();
 initZoomGuard();
 
 createRoot(document.getElementById('root')!).render(

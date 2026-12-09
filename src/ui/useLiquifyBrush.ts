@@ -1,15 +1,15 @@
 import { useMemo, useRef } from 'react';
 import type { Display } from '../gpu/display';
 import type { WarpEngine } from '../warp/engine';
-import { CLASSIC_MAX_DRAG, LIQUIFY_GRID, type LiquifyStroke, type LiquifyTool, type PushStyle } from '../warp/liquify';
+import { CLASSIC_MAX_DRAG, LIQUIFY_GRID, type LiquifyStroke, type BrushStyle, type LiquifyTool } from '../warp/liquify';
 import type { BrushHandlers } from './Viewport';
 
 export interface BrushSettings {
   tool: LiquifyTool;
-  /** Push only: Standard (builds up along the path) or Classic (grab and move). */
-  pushStyle: PushStyle;
+  /** Standard (builds up along the path) or Classic (one effect at the start point, set by the drag). */
+  style: BrushStyle;
   size: number; // 1..100
-  strength: number; // 1..100 (not used by Classic, which follows the finger)
+  strength: number; // 1..100 (Standard only; Classic takes its amount from the drag)
 }
 
 /** Brush radius on screen (CSS px): 10..120, independent of zoom (zoom in for fine work). */
@@ -21,6 +21,8 @@ const SPACING = 0.2;
 const MOVE_AMOUNT: Record<LiquifyTool, number> = { push: 1, bloat: 0.08, pinch: 0.08, restore: 0.25 };
 /** Amount per second when the finger is held still. */
 const HOLD_RATE: Record<LiquifyTool, number> = { push: 0, bloat: 1.2, pinch: 1.2, restore: 3 };
+/** Classic amount when the finger is one radius from the start (Enlarge 2x, Shrink 1/1.5x, full Restore). */
+const CLASSIC_FULL: Record<LiquifyTool, number> = { push: 0, bloat: 0.5, pinch: 0.5, restore: 1 };
 
 /** Liquify brush: turns finger movement into dabs on the live field; one stroke = one undo step. */
 export function useLiquifyBrush(
@@ -34,7 +36,7 @@ export function useLiquifyBrush(
   settingsRef.current = settings;
   const onStrokeRef = useRef(onStroke);
   onStrokeRef.current = onStroke;
-  const state = useRef({ x: 0, y: 0, sx: 0, sy: 0, radius: 0, lastMove: 0, raf: 0, lastFrame: 0, active: false, classic: false });
+  const state = useRef({ x: 0, y: 0, sx: 0, sy: 0, radius: 0, lastMove: 0, raf: 0, lastFrame: 0, active: false, classic: false, tool: 'push' as LiquifyTool });
 
   return useMemo<BrushHandlers>(() => {
     const liq = engine.liquify;
@@ -62,15 +64,16 @@ export function useLiquifyBrush(
       ringRadius: () => ringRadiusCss(settingsRef.current.size),
       anchor: () => (s.active && s.classic ? { x: s.sx * lWork, y: s.sy * lWork } : null),
       start(x, y, view) {
-        const { tool, pushStyle, size, strength } = settingsRef.current;
+        const { tool, style, size, strength } = settingsRef.current;
         // Screen-size brush -> L units at the current zoom, at least 3 grid cells.
         s.radius = Math.max(3 / LIQUIFY_GRID, ringRadiusCss(size) / view.s / lWork);
         s.x = s.sx = x / lWork;
         s.y = s.sy = y / lWork;
         s.active = true;
-        s.classic = tool === 'push' && pushStyle === 'classic';
+        s.tool = tool;
+        s.classic = style === 'classic';
         if (s.classic) {
-          liq.begin('classic', s.radius);
+          liq.begin(`classic-${tool}`, s.radius);
           redraw();
           return;
         }
@@ -87,16 +90,21 @@ export function useLiquifyBrush(
         const nx = x / lWork;
         const ny = y / lWork;
         if (s.classic) {
-          // One move of the start circle by the whole drag, capped so it never folds.
           let vx = nx - s.sx;
           let vy = ny - s.sy;
           const len = Math.hypot(vx, vy);
-          const max = s.radius * CLASSIC_MAX_DRAG;
-          if (len > max) {
-            vx *= max / len;
-            vy *= max / len;
+          if (s.tool === 'push') {
+            // One move of the start circle by the whole drag, capped so it never folds.
+            const max = s.radius * CLASSIC_MAX_DRAG;
+            if (len > max) {
+              vx *= max / len;
+              vy *= max / len;
+            }
+            liq.drag(s.sx, s.sy, vx, vy);
+          } else {
+            // Drag distance sets the amount: full at one radius from the start.
+            liq.drag(s.sx, s.sy, Math.min(1, len / s.radius) * CLASSIC_FULL[s.tool], 0);
           }
-          liq.drag(s.sx, s.sy, vx, vy);
           redraw();
           return;
         }

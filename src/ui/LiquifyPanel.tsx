@@ -1,7 +1,7 @@
 import { Eraser, Expand, Hand, RotateCcw, Shrink, type LucideIcon } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { withTest, type EditState } from '../editor/editState';
-import { LIQUIFY_TOOLS, type LiquifyTool, type PushStyle } from '../warp/liquify';
+import { LIQUIFY_TOOLS, type BrushStyle, type LiquifyTool } from '../warp/liquify';
 import { Slider } from './Slider';
 import type { BrushSettings } from './useLiquifyBrush';
 
@@ -17,14 +17,14 @@ interface Props {
 }
 
 const ICONS: Record<LiquifyTool, LucideIcon> = { push: Hand, bloat: Expand, pinch: Shrink, restore: Eraser };
-const PUSH_STYLES: PushStyle[] = ['standard', 'classic'];
+const STYLES: BrushStyle[] = ['standard', 'classic'];
 
 /** Manual reshape: brush tools, size and strength. Drawing happens on the photo. */
 export function LiquifyPanel({ edit, settings, onSettings, onSizePreview, onPreview, onCommit, debug }: Props) {
   const { t } = useI18n();
   const set = (patch: Partial<BrushSettings>) => onSettings({ ...settings, ...patch });
-  // Classic follows the finger exactly, so it has no strength.
-  const classic = settings.tool === 'push' && settings.pushStyle === 'classic';
+  // Classic takes its amount from the drag, so it has no strength.
+  const classic = settings.style === 'classic';
 
   return (
     <div className="panel tight">
@@ -49,15 +49,13 @@ export function LiquifyPanel({ edit, settings, onSettings, onSizePreview, onPrev
           {t('liquify.reset')}
         </button>
       </div>
-      {settings.tool === 'push' && (
-        <div className="segmented wide small" role="radiogroup" aria-label={t('liquify.pushStyle')} style={{ '--n': 2 } as React.CSSProperties}>
-          {PUSH_STYLES.map((st) => (
-            <button key={st} role="radio" aria-checked={settings.pushStyle === st} className={settings.pushStyle === st ? 'active' : ''} onClick={() => set({ pushStyle: st })}>
-              {t(`liquify.style.${st}` as MessageKey)}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="segmented wide small" role="radiogroup" aria-label={t('liquify.brushStyle')} style={{ '--n': 2 } as React.CSSProperties}>
+        {STYLES.map((st) => (
+          <button key={st} role="radio" aria-checked={settings.style === st} className={settings.style === st ? 'active' : ''} onClick={() => set({ style: st })}>
+            {t(`liquify.style.${st}` as MessageKey)}
+          </button>
+        ))}
+      </div>
       <div className={classic ? 'single-slider' : 'slider-pair'}>
         <Slider
           label={t('liquify.size')}
@@ -72,7 +70,7 @@ export function LiquifyPanel({ edit, settings, onSettings, onSizePreview, onPrev
         />
         {!classic && <Slider label={t('liquify.strength')} value={settings.strength} min={1} max={100} onChange={(v) => set({ strength: v })} />}
       </div>
-      <p className="muted small panel-hint">{t(classic ? 'liquify.hintClassic' : 'liquify.hint')}</p>
+      <p className="muted small panel-hint">{t(classic ? (settings.tool === 'push' ? 'liquify.hintClassic' : 'liquify.hintClassicAmount') : 'liquify.hint')}</p>
       {debug && (
         <div className="debug-box">
           <p className="muted small">{t('liquify.testTitle')}</p>

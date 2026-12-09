@@ -92,6 +92,9 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Version 0.5.2 |
 | 2026-12-09 | v0.5.1's fix (html/body position: fixed) stopped the bounce but left a ~60 pt empty band under the toolbar on the 14 Pro Max: in the home-screen app iOS sizes fixed boxes to a viewport shorter than the screen. v0.5.3 removes position: fixed and stops the bounce in JS instead: a one-finger touchmove that started outside an element that can actually scroll is cancelled (decided once at touchstart). Panels, brushes and sliders keep working (pointer events). The v0.5.1 code was pushed with the v0.5.0 commit message (commit b82f94c); left as is |
 | 2026-12-09 | Version 0.5.3 |
+| 2026-12-09 | v0.5.3 did not remove the bottom gap, so position: fixed was not the cause. The gap (~59 pt) equals the status-bar height: in the home-screen app with viewport-fit=cover and the black-translucent status bar, iOS gives the page a viewport short by the status bar while drawing it from the top of the screen (WebKit bug 236445). v0.5.4 sizes html/body/#root and full-screen overlays to the screen height via --app-h (src/pwa/viewportFix.ts, standalone only, max(innerHeight, screen height) so it is a no-op if iOS fixes the bug); toasts move down by --app-gap. The touch guard from v0.5.3 stays. Debug console prints `[viewport]` with screen size and innerHeight |
+| 2026-12-09 | User decision: every finger-driven edit offers both styles, Standard and Classic. In Liquify all four tools have them (one "Brush style" switch): Classic Push = grab-and-move (Gustafsson); Classic Enlarge/Shrink/Restore = one effect centred where the finger came down, amount set by drag distance (full at one radius: Enlarge 2×, Shrink 1/1.5×, Restore 100%), re-applied live, one undo step, no Strength slider. Stroke kinds are stored as "classic-<tool>". Later finger-driven warp tools follow the same rule |
+| 2026-12-09 | Version 0.5.4 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -100,6 +103,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2 | v0.5.4: Standard/Classic for all reshape tools; app sized to the full screen in the home-screen app (bottom gap) |
 | 2026-12-09 | 2 | v0.5.3: app fills the screen again (v0.5.1 left a gap at the bottom); page bounce now stopped by a touch guard |
 | 2026-12-09 | 2 | v0.5.2: Push style Standard / Classic (Classic = grab and move with a dashed start circle) |
 | 2026-12-09 | 2 | v0.5.1: the whole app no longer moves when a swipe starts on the top or bottom bar (iOS page bounce) |
@@ -175,6 +179,9 @@ User report with a screen recording: everything works smoothly on both phones, a
 | v0.5.1: swipe on the top bar, bottom toolbar and the Home screen: nothing moves; panels still scroll; tapping a slider number still opens the keyboard | | |
 | v0.5.1 result: bounce gone, all checks pass; but the app sits too high, empty band below the toolbar (screenshot) | | Seen |
 | v0.5.3: app fills the screen to the bottom (toolbar just above the home indicator); swipes on bars and Home still do not move the app; panels scroll; brushes and sliders work | | |
+| v0.5.3: bottom gap still there; Classic push and other checks good (user, screenshot) | | Seen |
+| v0.5.4: no empty band under the toolbar (toolbar right above the home indicator); dialogs and the loading screen cover the whole screen | | |
+| v0.5.4: Classic on Enlarge, Shrink, Restore: effect stays at the dashed circle, grows with drag distance, one undo per drag | | |
 | v0.5.2: Push → Classic: drag moves the area under the dashed circle smoothly, stops at ~0.9 × circle size, one undo per drag; Standard unchanged; choice remembered | | |
 
 Cloud check of v0.5.2: Classic strokes mixed into the 25-stroke replay test stay bit-identical (live vs replay, undo/redo via snapshots); UI drag shows the dashed start circle, line and finger circle (VI).
