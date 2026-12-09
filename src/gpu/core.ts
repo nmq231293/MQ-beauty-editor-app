@@ -175,7 +175,7 @@ fn softTop(x: f32) -> f32 {
   return 0.88 + 0.12 * (1.0 - exp(-(x - 0.88) / 0.12));
 }
 
-// One hair pixel in a new colour, calibrated on Meitu's results (IMG_5673, IMG_6675):
+// One hair pixel in a new colour, calibrated on reference exports (IMG_5673, IMG_6675):
 // - the hair's mean lightness moves towards the colour's only part of the way, with
 //   diminishing returns (dye on dark hair, not paint): mu' = mu + D (1 - exp(-gap / D));
 // - the pixel keeps its offset from the mean (strands, shadows), scaled with the mean;
