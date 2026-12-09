@@ -41,6 +41,7 @@ struct U {
 @group(0) @binding(11) var fgH: texture_2d<f32>; // same for hair
 @group(0) @binding(12) var bgH: texture_2d<f32>;
 @group(0) @binding(13) var own: texture_2d<f32>; // share of persons 0..3 (rgba)
+@group(0) @binding(14) var ownH: texture_2d<f32>; // same, for hair (hair-only geodesic pass)
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   var p = array<vec2f, 3>(vec2f(-1.0, -3.0), vec2f(-1.0, 1.0), vec2f(3.0, 1.0));
@@ -100,8 +101,10 @@ fn matte(t: texture_2d<f32>, uv: vec2f, i: vec3f) -> f32 {
 }
 
 // Share of the selected person here (selection < 0: every detected person).
-fn owner(uv: vec2f) -> f32 {
-  let o = textureSampleLevel(own, smp, uv, 0.0);
+fn owner(uv: vec2f) -> f32 { return ownerIn(own, uv); }
+fn ownerHair(uv: vec2f) -> f32 { return ownerIn(ownH, uv); }
+fn ownerIn(t: texture_2d<f32>, uv: vec2f) -> f32 {
+  let o = textureSampleLevel(t, smp, uv, 0.0);
   if (u.mask.y < 0.0) { return min(1.0, o.r + o.g + o.b + o.a); }
   return dot(o, select(vec4f(0.0), vec4f(1.0), vec4i(i32(u.mask.y)) == vec4i(0, 1, 2, 3)));
 }
@@ -118,7 +121,7 @@ const KEY = vec3f(0.0, 0.85, 0.3);
 fn maskView(uv: vec2f, i: vec3f, c: vec3f) -> vec3f {
   let v = u.mask.x;
   if (v < 1.5) {
-    let a = matte(mkH, uv, i) * owner(uv);
+    let a = matte(mkH, uv, i) * ownerHair(uv);
     return mix(c, vec3f(1.0, 0.22, 0.55), 0.6 * a);
   }
   if (v < 2.5) {
@@ -135,7 +138,7 @@ fn maskView(uv: vec2f, i: vec3f, c: vec3f) -> vec3f {
   }
   if (v < 4.5) {
     let a = matte(mkH, uv, i);
-    return mix(KEY, decontam(fgH, bgH, uv, a, i), a * owner(uv));
+    return mix(KEY, decontam(fgH, bgH, uv, a, i), a * ownerHair(uv));
   }
   return vec3f(matte(mkP, uv, i) * owner(uv));
 }
@@ -208,7 +211,7 @@ export function getCore(device: any): Core {
       { binding: 4, visibility: F, texture: { sampleType: 'unfilterable-float' } },
       { binding: 5, visibility: F, texture: { sampleType: 'unfilterable-float' } },
       { binding: 6, visibility: F, texture: { sampleType: 'unfilterable-float' } },
-      ...[7, 8, 9, 10, 11, 12, 13].map((binding) => ({ binding, visibility: F, texture: { sampleType: 'float' } })),
+      ...[7, 8, 9, 10, 11, 12, 13, 14].map((binding) => ({ binding, visibility: F, texture: { sampleType: 'float' } })),
     ],
   });
   const T = GPU_TEX();
@@ -409,6 +412,7 @@ export interface MaskTextures {
   fgH: any;
   bgH: any;
   own: any;
+  ownH: any;
 }
 
 export interface MaskData {
@@ -421,6 +425,7 @@ export interface MaskData {
   fgHair: Uint8Array;
   bgHair: Uint8Array;
   own: Uint8Array;
+  ownHair: Uint8Array;
   ow: number;
   oh: number;
 }
@@ -440,6 +445,7 @@ export function uploadMasks(core: Core, m: MaskData): MaskTextures {
     fgH: tex(m.w, m.h, 'rgba8unorm', m.fgHair, 4),
     bgH: tex(m.w, m.h, 'rgba8unorm', m.bgHair, 4),
     own: tex(m.ow, m.oh, 'rgba8unorm', m.own, 4),
+    ownH: tex(m.ow, m.oh, 'rgba8unorm', m.ownHair, 4),
   };
 }
 
@@ -449,7 +455,7 @@ export function destroyMasks(m: MaskTextures | null): void {
 
 export function makeBindGroup(core: Core, uniform: any, image: any, gain: any | null, fields: (any | null)[], masks: MaskTextures | null = null): any {
   const d = core.dummyGain;
-  const mk = masks ?? { coefP: d, coefH: d, fgP: d, bgP: d, fgH: d, bgH: d, own: d };
+  const mk = masks ?? { coefP: d, coefH: d, fgP: d, bgP: d, fgH: d, bgH: d, own: d, ownH: d };
   return core.device.createBindGroup({
     layout: core.layout,
     entries: [
@@ -460,7 +466,7 @@ export function makeBindGroup(core: Core, uniform: any, image: any, gain: any | 
       { binding: 4, resource: (fields[0] ?? core.dummyField).createView() },
       { binding: 5, resource: (fields[1] ?? core.dummyField).createView() },
       { binding: 6, resource: (fields[2] ?? core.dummyField).createView() },
-      ...[mk.coefP, mk.coefH, mk.fgP, mk.bgP, mk.fgH, mk.bgH, mk.own].map((t, i) => ({ binding: 7 + i, resource: t.createView() })),
+      ...[mk.coefP, mk.coefH, mk.fgP, mk.bgP, mk.fgH, mk.bgH, mk.own, mk.ownH].map((t, i) => ({ binding: 7 + i, resource: t.createView() })),
     ],
   });
 }

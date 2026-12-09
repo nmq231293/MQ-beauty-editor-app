@@ -424,34 +424,7 @@ export function ownershipGeodesic(I: Guide, alpha: Float32Array, faceSkin: Float
     for (let q = 0; q < tail; q++) seed(queue[q], OTHER);
   }
 
-  // Dijkstra.
-  const BETA = 30;
-  const GAMMA = 20;
-  const STEPS = [
-    [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
-    [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2],
-  ];
-  while (heap.size) {
-    const d0 = heap.topKey();
-    const i = heap.pop();
-    if (d0 > dist[i]) continue; // stale entry
-    const x = i % ow;
-    const y = (i - x) / ow;
-    for (const [dx, dy, len] of STEPS) {
-      const nx = x + dx;
-      const ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= ow || ny >= oh) continue;
-      const j = ny * ow + nx;
-      if (a[j] < 0.02) continue; // never cross background
-      const cd = (Math.abs(r[i] - r[j]) + Math.abs(g[i] - g[j]) + Math.abs(b[i] - b[j])) / 3;
-      const nd = d0 + len * (1 + BETA * cd) * (1 + GAMMA * (1 - a[j]));
-      if (nd < dist[j]) {
-        dist[j] = nd;
-        label[j] = label[i];
-        heap.push(nd, j);
-      }
-    }
-  }
+  propagate(heap, dist, label, { r, g, b }, a, 0.02, 20, ow, oh);
 
   // One-hot shares, softened over ~2 px, limited to a generous geodesic reach.
   const reach = persons.slice(0, 4).map((p) => 60 * Math.max(4, p.head * L));
@@ -468,6 +441,106 @@ export function ownershipGeodesic(I: Guide, alpha: Float32Array, faceSkin: Float
       ch.set(tmp2);
     }
     for (let i = 0; i < n; i++) out[i * 4 + k] = (ch[i] * 255 + 0.5) | 0;
+  }
+  return out;
+}
+
+const STEPS = [
+  [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+  [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2],
+];
+
+/**
+ * Dijkstra from the seeds already in `heap`: a step costs its length x (1 + 30 x mean
+ * colour change) x (1 + gamma x (1 - a)); pixels with a < minA cannot be entered.
+ */
+function propagate(heap: Heap, dist: Float64Array, label: Int8Array, c: { r: Float32Array; g: Float32Array; b: Float32Array }, a: Float32Array, minA: number, gamma: number, ow: number, oh: number): void {
+  const { r, g, b } = c;
+  while (heap.size) {
+    const d0 = heap.topKey();
+    const i = heap.pop();
+    if (d0 > dist[i]) continue; // stale entry
+    const x = i % ow;
+    const y = (i - x) / ow;
+    for (const [dx, dy, len] of STEPS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= ow || ny >= oh) continue;
+      const j = ny * ow + nx;
+      if (a[j] < minA) continue;
+      const cd = (Math.abs(r[i] - r[j]) + Math.abs(g[i] - g[j]) + Math.abs(b[i] - b[j])) / 3;
+      const nd = d0 + len * (1 + 30 * cd) * (1 + gamma * (1 - a[j]));
+      if (nd < dist[j]) {
+        dist[j] = nd;
+        label[j] = label[i];
+        heap.push(nd, j);
+      }
+    }
+  }
+}
+
+/**
+ * Hair ownership: a second geodesic pass that may only travel through hair, seeded by
+ * the hair around each face (oval enlarged 1.4x; a head disc for pose-only people).
+ * Hair grows continuously from the head, so locks resting on a neighbour's clothes stay
+ * with their owner. Hair of nobody in the person ownership (undetected people) seeds a
+ * competing "other" label. Hair no path reaches keeps the person ownership `own`.
+ */
+export function hairOwnership(I: Guide, hairAlpha: Float32Array, persons: PersonSeed[], own: Uint8Array, ow: number, oh: number): Uint8Array {
+  const n = ow * oh;
+  if (!persons.length) return own.slice();
+  const L = Math.max(ow, oh);
+  const smooth = (ch: Float32Array) => {
+    const d = downsample(ch, I.w, I.h, ow, oh);
+    const o = new Float32Array(n);
+    const t = new Float32Array(n);
+    boxMean(d, ow, oh, 1, o, t);
+    boxMean(o, ow, oh, 1, d, t);
+    return d;
+  };
+  const c = { r: smooth(I.r), g: smooth(I.g), b: smooth(I.b) };
+  const h = downsample(hairAlpha, I.w, I.h, ow, oh);
+  const label = new Int8Array(n).fill(-1);
+  const dist = new Float64Array(n).fill(Infinity);
+  const heap = new Heap(n);
+  const seed = (i: number, k: number) => {
+    if (label[i] !== -1 || h[i] < 0.5) return;
+    label[i] = k;
+    dist[i] = 0;
+    heap.push(0, i);
+  };
+  persons.slice(0, 4).forEach((p, k) => {
+    if (p.oval) {
+      let cx = 0;
+      let cy = 0;
+      const m = p.oval.length / 2;
+      for (let j = 0; j < p.oval.length; j += 2) {
+        cx += p.oval[j] * ow;
+        cy += p.oval[j + 1] * oh;
+      }
+      cx /= m;
+      cy /= m;
+      const pts: [number, number][] = [];
+      for (let j = 0; j < p.oval.length; j += 2) pts.push([cx + (p.oval[j] * ow - cx) * 1.4, cy + (p.oval[j + 1] * oh - cy) * 1.4]);
+      fillPolygon(pts, ow, oh, (i) => seed(i, k));
+    } else if (p.pose && p.pose[2] > 0.5) {
+      const nose = [p.pose[0] * ow, p.pose[1] * oh] as const;
+      thickLine(nose, nose, Math.max(1, 0.8 * p.head * L), ow, oh, (i) => seed(i, k));
+    }
+  });
+  const OTHER = 4;
+  for (let i = 0; i < n; i++) if (own[i * 4] + own[i * 4 + 1] + own[i * 4 + 2] + own[i * 4 + 3] < 8) seed(i, OTHER);
+  propagate(heap, dist, label, c, h, 0.1, 4, ow, oh);
+
+  // Reached hair: one-hot (soft seams); elsewhere the person ownership.
+  const out = new Uint8Array(n * 4);
+  const tmp = new Float32Array(n);
+  const tmp2 = new Float32Array(n);
+  const ch = new Float32Array(n);
+  for (let k = 0; k < 4; k++) {
+    for (let i = 0; i < n; i++) ch[i] = label[i] === -1 ? own[i * 4 + k] / 255 : label[i] === k ? 1 : 0;
+    boxMean(ch, ow, oh, 1, tmp2, tmp);
+    for (let i = 0; i < n; i++) out[i * 4 + k] = (tmp2[i] * 255 + 0.5) | 0;
   }
   return out;
 }
@@ -681,6 +754,8 @@ export interface RefineOutput {
   fgHair: Uint8Array;
   bgHair: Uint8Array;
   own: Uint8Array;
+  /** Ownership used for hair (hair-only geodesic pass), same size as `own`. */
+  ownHair: Uint8Array;
   ow: number;
   oh: number;
   ms: Record<string, number>;
@@ -714,6 +789,7 @@ export function refine(inp: RefineInput): RefineOutput {
   const ow = Math.max(1, Math.round(w * os));
   const oh = Math.max(1, Math.round(h * os));
   const own = ownershipGeodesic(I, aP, inp.faceSkin, inp.persons, ow, oh);
+  const ownHair = hairOwnership(I, aH, inp.persons, own, ow, oh);
   ms.own = now() - t;
   return {
     coefPerson: toHalf(cP),
@@ -725,6 +801,7 @@ export function refine(inp: RefineInput): RefineOutput {
     fgHair: fbH.fg,
     bgHair: fbH.bg,
     own,
+    ownHair,
     ow,
     oh,
     ms,
