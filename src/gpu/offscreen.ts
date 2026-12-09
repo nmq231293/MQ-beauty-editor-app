@@ -6,7 +6,8 @@ import type { EditState } from '../editor/editState';
 import type { InternalGainMap } from '../hdr/gainmap';
 import type { FieldLayers } from '../warp/engine';
 import { lUnits } from '../warp/field';
-import { createFieldTexture, getCore, makeBindGroup, pipelineFor, readTexture, UNIFORM_BYTES, uploadCanvas, writeUniforms, type Core, type DrawParams } from './core';
+import { hairUniform } from '../hair/uniform';
+import { createFieldTexture, destroyMasks, getCore, makeBindGroup, pipelineFor, readTexture, UNIFORM_BYTES, uploadCanvas, uploadMasks, writeUniforms, type Core, type DrawParams, type MaskData, type MaskTextures } from './core';
 import { GPU_BUF, GPU_TEX, getGpu } from './device';
 
 export function hasWarp(layers: FieldLayers): boolean {
@@ -20,7 +21,15 @@ interface Job {
 }
 
 /** Render `image` (texture) through the pipeline into a new rgba8unorm texture. */
-function renderTo(core: Core, image: any, w: number, h: number, layers: FieldLayers, params: Omit<DrawParams, 'a' | 'bx' | 'by' | 'lod' | 'wl' | 'hl' | 'layers' | 'clearOutside' | 'toSrgb' | 'gain'>): Job {
+function renderTo(
+  core: Core,
+  image: any,
+  w: number,
+  h: number,
+  layers: FieldLayers,
+  params: Omit<DrawParams, 'a' | 'bx' | 'by' | 'lod' | 'wl' | 'hl' | 'layers' | 'clearOutside' | 'toSrgb' | 'gain'>,
+  masks: MaskTextures | null = null,
+): Job {
   const { device } = core;
   const T = GPU_TEX();
   const B = GPU_BUF();
@@ -50,7 +59,7 @@ function renderTo(core: Core, image: any, w: number, h: number, layers: FieldLay
   const enc = device.createCommandEncoder();
   const pass = enc.beginRenderPass({ colorAttachments: [{ view: out.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
   pass.setPipeline(pipelineFor(core, 'rgba8unorm'));
-  pass.setBindGroup(0, makeBindGroup(core, uniform, image, null, fields));
+  pass.setBindGroup(0, makeBindGroup(core, uniform, image, null, fields, masks));
   pass.draw(3);
   pass.end();
   device.queue.submit([enc.finish()]);
@@ -60,8 +69,9 @@ function renderTo(core: Core, image: any, w: number, h: number, layers: FieldLay
 /**
  * Render `source` (working colour space, export size) with the edit and warp layers.
  * `source` is freed right after upload when `freeSource` is set (saves memory on iPhone).
+ * `masks` (the photo's person layer) is needed for hair edits.
  */
-export async function renderEdited(source: HTMLCanvasElement, edit: EditState, layers: FieldLayers, freeSource = false): Promise<HTMLCanvasElement> {
+export async function renderEdited(source: HTMLCanvasElement, edit: EditState, layers: FieldLayers, freeSource = false, masks: MaskData | null = null): Promise<HTMLCanvasElement> {
   const { device, maxTexture } = await getGpu();
   const w = source.width;
   const h = source.height;
@@ -69,8 +79,11 @@ export async function renderEdited(source: HTMLCanvasElement, edit: EditState, l
   const core = getCore(device);
   const image = uploadCanvas(core, source, false);
   if (freeSource) source.width = source.height = 0;
-  const job = renderTo(core, image, w, h, layers, { adjust: edit.adjust, passthrough: false });
+  const hair = masks ? hairUniform(edit.hair, masks.hairModel) : null;
+  const mk = hair && masks ? uploadMasks(core, masks) : null;
+  const job = renderTo(core, image, w, h, layers, { adjust: edit.adjust, passthrough: false, hair }, mk);
   job.destroy.push(image);
+  if (mk) job.destroy.push({ destroy: () => destroyMasks(mk) });
   try {
     const cs = workingColorSpace();
     const out = createCanvas(w, h);

@@ -15,12 +15,12 @@ import {
 } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { isDebugEnabled } from '../debug/eruda';
-import { isNeutral, NEUTRAL_EDIT, type EditState } from '../editor/editState';
+import { hairActive, isNeutral, NEUTRAL_EDIT, type EditState } from '../editor/editState';
 import type { Photo } from '../editor/photo';
 import { useHistory } from '../editor/useHistory';
 import type { Display } from '../gpu/display';
 import type { MaskData } from '../gpu/core';
-import { setKeepRawMasks } from '../vision/personLayer';
+import { setKeepRawMasks, toMaskData } from '../vision/personLayer';
 import { WarpEngine } from '../warp/engine';
 import type { LiquifyStroke } from '../warp/liquify';
 import { AdjustPanel } from './AdjustPanel';
@@ -76,7 +76,7 @@ export function Editor({ photo, onClose }: Props) {
 
   // Person layer (masks): prepared the first time the Hair tab opens.
   const [person, setPerson] = useState(0);
-  const [showHair, setShowHair] = useState(true);
+  const [showHair, setShowHair] = useState(false);
   const [debugView, setDebugView] = useState(0);
   const [refined, setRefined] = useState(true);
   setKeepRawMasks(debug); // raw masks are kept only for the debug comparison
@@ -85,13 +85,7 @@ export function Editor({ photo, onClose }: Props) {
   useEffect(() => {
     if (people.layer) setPerson(people.layer.primary);
   }, [people.layer]);
-  const maskData = useMemo<MaskData | null>(() => {
-    const l = people.layer;
-    if (!l) return null;
-    const m = l.maps;
-    const raw = !refined && m.rawPerson && m.rawHair;
-    return { ...m, w: l.w, h: l.h, coefPerson: raw ? m.rawPerson! : m.coefPerson, coefHair: raw ? m.rawHair! : m.coefHair };
-  }, [people.layer, refined]);
+  const maskData = useMemo<MaskData | null>(() => (people.layer ? toMaskData(people.layer, !refined) : null), [people.layer, refined]);
   const maskView = tab === 'hair' && !comparing ? debugView || (showHair ? 1 : 0) : 0;
   const maskRef = useRef({ data: maskData, view: maskView, person });
   maskRef.current = { data: maskData, view: maskView, person };
@@ -182,6 +176,7 @@ export function Editor({ photo, onClose }: Props) {
   const resetFor: Partial<Record<Tab, { show: boolean; label: MessageKey; next: EditState }>> = {
     adjust: { show: Object.values(e.adjust).some((v) => v !== 0), label: 'adjust.reset', next: { ...e, adjust: NEUTRAL_EDIT.adjust } },
     body: { show: e.liquify.length > 0, label: 'liquify.reset', next: { ...e, liquify: [] } },
+    hair: { show: hairActive(e.hair), label: 'hair.reset', next: { ...e, hair: NEUTRAL_EDIT.hair } },
   };
   const reset = resetFor[tab];
   const brushMode = tab === 'body' && !comparing;
@@ -272,6 +267,9 @@ export function Editor({ photo, onClose }: Props) {
               state={people}
               person={person}
               onPerson={setPerson}
+              edit={history.edit}
+              onPreview={history.preview}
+              onCommit={history.commit}
               showHair={showHair}
               onShowHair={setShowHair}
               debug={debug}

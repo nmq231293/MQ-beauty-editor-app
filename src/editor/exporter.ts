@@ -1,6 +1,6 @@
 // Export: re-render at the chosen size from the original file, then encode.
 import { createCanvas, decodeToCanvas, downscaleTo, freeCanvas, get2d, supportsP3Canvas } from './canvas';
-import type { EditState } from './editState';
+import { hairActive, type EditState } from './editState';
 import { hasColorProfile, insertJpegExif } from './exif';
 import { fitLongSide, maxExportLongSide } from './limits';
 import type { Photo } from './photo';
@@ -9,6 +9,14 @@ import { attachGainMap } from '../hdr/hdrJpeg';
 import { getPhotoGainMap } from '../hdr/source';
 import { hasWarp, renderEdited, warpGainMap } from '../gpu/offscreen';
 import type { WarpEngine } from '../warp/engine';
+import type { MaskData } from '../gpu/core';
+import { preparePersonLayer, toMaskData } from '../vision/personLayer';
+
+/** The photo's person layer when the edit needs it (hair); already prepared by then. */
+async function masksFor(photo: Photo, edit: EditState): Promise<MaskData | null> {
+  if (!hairActive(edit.hair)) return null;
+  return toMaskData(await preparePersonLayer(photo, () => undefined));
+}
 
 export type ExportFormat = 'jpeg' | 'png' | 'webp' | 'avif';
 export type SizePreset = 'original' | '3840' | '2048' | '1080' | 'custom';
@@ -184,8 +192,9 @@ export async function exportPhoto(
   const layers = warp.layersFor(edit);
   let rendered: HTMLCanvasElement;
   try {
+    const masks = await masksFor(photo, edit);
     // Raw upload and readback: no browser colour conversion touches export pixels.
-    rendered = await renderEdited(source, edit, layers, true);
+    rendered = await renderEdited(source, edit, layers, true, masks);
   } finally {
     freeCanvas(source);
   }
@@ -251,7 +260,7 @@ export async function estimateSize(photo: Photo, edit: EditState, warp: WarpEngi
   const sample = downscaleTo(w, w.width, w.height, src.width, src.height);
   let rendered: HTMLCanvasElement;
   try {
-    rendered = await renderEdited(sample, edit, warp.layersFor(edit), true);
+    rendered = await renderEdited(sample, edit, warp.layersFor(edit), true, await masksFor(photo, edit));
   } finally {
     freeCanvas(sample);
   }

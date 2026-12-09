@@ -753,3 +753,33 @@ svg { flex-shrink: 0; }
 .progress-ring .bar { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 0.25s ease; }
 .progress-ring text { fill: var(--text); font-size: 12px; font-weight: 600; }
 .panel-pad { padding: 0 16px; }
+
+/* Hair: person chips and colour swatches */
+.person-row .small-chip { min-height: 30px; padding: 4px 11px; font-size: 0.8rem; }
+.swatch-row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px;
+  scrollbar-width: none;
+}
+.swatch-row::-webkit-scrollbar { display: none; }
+.swatch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+.swatch:active { transform: scale(0.92); }
+.swatch.active { box-shadow: 0 0 0 2.5px var(--accent); }
+.swatch.none { background: var(--surface-2); color: var(--muted); }
+.swatch.custom { background: conic-gradient(#e64545, #e6d145, #45e66b, #45c8e6, #6445e6, #e645b5, #e64545); overflow: hidden; }
+.swatch.custom input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; border: 0; padding: 0; }

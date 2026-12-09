@@ -1,8 +1,12 @@
-import { Eye, EyeOff, RotateCw, User } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Ban, Blend, Eye, EyeOff, Palette, RotateCw, Sparkle, User, type LucideIcon } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
+import { DEFAULT_LOOK, withHairLook, type EditState, type HairLook } from '../editor/editState';
+import { customColor, HAIR_PRESETS, presetColor, swatchHex, type HairColor } from '../hair/color';
 import { MODEL_DOWNLOAD_MB, gpuPreferred } from '../vision/models';
 import type { PersonLayerState } from './usePersonLayer';
 import { ProgressRing } from './ProgressRing';
+import { Slider } from './Slider';
 
 /** Debug views of the person layer (values match the shader's mask view). */
 export const MASK_VIEWS: { id: number; label: MessageKey }[] = [
@@ -11,24 +15,38 @@ export const MASK_VIEWS: { id: number; label: MessageKey }[] = [
   { id: 3, label: 'hair.view.edges' },
   { id: 4, label: 'hair.view.hairEdges' },
   { id: 5, label: 'hair.view.matte' },
+  { id: 6, label: 'hair.view.skin' },
+  { id: 7, label: 'hair.view.rootTip' },
+];
+
+type HairTool = 'color' | 'ombre' | 'shine';
+const TOOLS: { id: HairTool; icon: LucideIcon }[] = [
+  { id: 'color', icon: Palette },
+  { id: 'ombre', icon: Blend },
+  { id: 'shine', icon: Sparkle },
 ];
 
 interface Props {
   state: PersonLayerState;
   person: number;
   onPerson: (i: number) => void;
-  showHair: boolean;
-  onShowHair: (v: boolean) => void;
+  edit: EditState;
+  onPreview: (e: EditState) => void;
+  onCommit: (e?: EditState) => void;
   debug: boolean;
   debugView: number;
   onDebugView: (v: number) => void;
+  showHair: boolean;
+  onShowHair: (v: boolean) => void;
   refined: boolean;
   onRefined: (v: boolean) => void;
 }
 
-/** Hair tab (Phase 2b part 1): prepares the masks and shows the detected hair. */
-export function HairPanel({ state, person, onPerson, showHair, onShowHair, debug, debugView, onDebugView, refined, onRefined }: Props) {
+/** Hair tab: colour, ombré and shine for the selected person's hair. */
+export function HairPanel(props: Props) {
+  const { state, person, onPerson, edit, onPreview, onCommit, debug } = props;
   const { t } = useI18n();
+  const [tool, setTool] = useState<HairTool>('color');
   const { layer, progress, error } = state;
 
   if (error) {
@@ -62,65 +80,199 @@ export function HairPanel({ state, person, onPerson, showHair, onShowHair, debug
   }
 
   const n = layer.persons.length;
-  const ms = layer.ms;
-  const r = (v: number | undefined) => Math.round(v ?? 0);
+  const k = n ? Math.min(person, n - 1) : 0;
+  const look: HairLook = edit.hair.looks[k] ?? DEFAULT_LOOK;
+  const preview = (patch: Partial<HairLook>) => onPreview(withHairLook(edit, k, patch));
+  const commit = (patch: Partial<HairLook>) => onCommit(withHairLook(edit, k, patch));
+  const used: Record<HairTool, boolean> = { color: !!look.color, ombre: !!look.tips, shine: look.shine > 0 };
+  const colorName = (c: HairColor | null) => (!c ? '' : c.id.startsWith('custom:') ? t('hair.custom') : t(`hair.color.${c.id}` as MessageKey));
+
   return (
     <div className="panel tight">
+      <div className="tool-row" role="tablist">
+        {TOOLS.map(({ id, icon: Icon }) => (
+          <button key={id} role="tab" aria-selected={tool === id} className={`chip tool-chip${tool === id ? ' active' : ''}`} onClick={() => setTool(id)}>
+            <Icon size={16} />
+            {t(`hair.tool.${id}` as MessageKey)}
+            {used[id] && <span className="dot" />}
+          </button>
+        ))}
+      </div>
+
+      {n > 1 && (
+        <div className="tool-row person-row" role="radiogroup" aria-label={t('hair.whose')}>
+          {layer.persons.map((_, i) => (
+            <button key={i} role="radio" aria-checked={k === i} className={`chip small-chip${k === i ? ' active' : ''}`} onClick={() => onPerson(i)}>
+              <User size={14} />
+              {t('hair.person', { n: i + 1 })}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {tool === 'color' && (
+        <>
+          <Swatches
+            value={look.color}
+            noneLabel={t('hair.none')}
+            customLabel={t('hair.custom')}
+            nameOf={(id) => t(`hair.color.${id}` as MessageKey)}
+            onPick={(c) => commit({ color: c })}
+            onPreview={(c) => preview({ color: c })}
+          />
+          <Slider
+            label={look.color ? colorName(look.color) : t('hair.amount')}
+            value={look.amount}
+            min={0}
+            max={100}
+            disabled={!look.color}
+            onChange={(v) => preview({ amount: v })}
+            onCommit={(v) => commit({ amount: v })}
+          />
+        </>
+      )}
+
+      {tool === 'ombre' && (
+        <>
+          <Swatches
+            value={look.tips}
+            noneLabel={t('hair.noOmbre')}
+            customLabel={t('hair.custom')}
+            nameOf={(id) => t(`hair.color.${id}` as MessageKey)}
+            onPick={(c) => commit({ tips: c })}
+            onPreview={(c) => preview({ tips: c })}
+          />
+          <Slider
+            label={t('hair.length')}
+            value={look.length}
+            min={0}
+            max={100}
+            disabled={!look.tips}
+            onChange={(v) => preview({ length: v })}
+            onCommit={(v) => commit({ length: v })}
+          />
+        </>
+      )}
+
+      {tool === 'shine' && (
+        <Slider label={t('hair.shine')} value={look.shine} min={0} max={100} onChange={(v) => preview({ shine: v })} onCommit={(v) => commit({ shine: v })} />
+      )}
+
+      <p className="muted small panel-hint">
+        {n === 0 ? t('hair.noPose') : (tool === 'color' && !look.color) || (tool === 'ombre' && !look.tips) ? t('hair.pickFirst') : t(`hair.hint.${tool}` as MessageKey)}
+      </p>
+
+      {debug && <DebugBox {...props} />}
+    </div>
+  );
+}
+
+interface SwatchProps {
+  value: HairColor | null;
+  noneLabel: string;
+  customLabel: string;
+  nameOf: (id: string) => string;
+  onPick: (c: HairColor | null) => void;
+  onPreview: (c: HairColor | null) => void;
+}
+
+/** "None" + preset colours + a custom colour picker (the native one on iOS). */
+function Swatches({ value, noneLabel, customLabel, nameOf, onPick, onPreview }: SwatchProps) {
+  const pickerRef = useRef<HTMLInputElement>(null);
+  const custom = value?.id.startsWith('custom:') ? value : null;
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+
+  // The native "change" event fires once when the picker closes: one undo step.
+  useEffect(() => {
+    const el = pickerRef.current;
+    if (!el) return;
+    const onEnd = () => pickRef.current(customColor(el.value));
+    el.addEventListener('change', onEnd);
+    return () => el.removeEventListener('change', onEnd);
+  }, []);
+
+  return (
+    <div className="swatch-row" role="radiogroup">
+      <button role="radio" aria-checked={!value} aria-label={noneLabel} title={noneLabel} className={`swatch none${!value ? ' active' : ''}`} onClick={() => onPick(null)}>
+        <Ban size={18} />
+      </button>
+      {HAIR_PRESETS.map((p) => (
+        <button
+          key={p.id}
+          role="radio"
+          aria-checked={value?.id === p.id}
+          aria-label={nameOf(p.id)}
+          title={nameOf(p.id)}
+          className={`swatch${value?.id === p.id ? ' active' : ''}`}
+          style={{ background: p.hex }}
+          onClick={() => onPick(presetColor(p))}
+        />
+      ))}
+      <label className={`swatch custom${custom ? ' active' : ''}`} aria-label={customLabel} title={customLabel} style={custom ? { background: swatchHex(custom) } : undefined}>
+        <input ref={pickerRef} type="color" defaultValue={custom ? swatchHex(custom) : '#8c6a52'} onInput={(e) => onPreview(customColor((e.target as HTMLInputElement).value))} />
+      </label>
+    </div>
+  );
+}
+
+function DebugBox({ state, debugView, onDebugView, showHair, onShowHair, refined, onRefined }: Props) {
+  const { t } = useI18n();
+  const layer = state.layer!;
+  const ms = layer.ms;
+  const r = (v: number | undefined) => Math.round(v ?? 0);
+  const m = layer.maps.hairModel;
+  const f = (v: number) => v.toFixed(2);
+  const stats = layer.persons
+    .map((_, k) => {
+      const o = k * 16;
+      return `#${k + 1} hair L ${f(m[o])}±${f(m[o + 3])}, skin L ${f(m[o + 6])}±${f(m[o + 9])}, gate ${f(m[o + 12])}`;
+    })
+    .join(' · ');
+  return (
+    <div className="debug-box">
       <div className="tool-row">
         <button className={`chip tool-chip${showHair ? ' active' : ''}`} aria-pressed={showHair} onClick={() => onShowHair(!showHair)}>
           {showHair ? <Eye size={16} /> : <EyeOff size={16} />}
           {t('hair.showArea')}
         </button>
-        {n > 1 &&
-          layer.persons.map((_, i) => (
-            <button key={i} className={`chip tool-chip${person === i ? ' active' : ''}`} aria-pressed={person === i} onClick={() => onPerson(i)}>
-              <User size={16} />
-              {t('hair.person', { n: i + 1 })}
-            </button>
-          ))}
+        {MASK_VIEWS.map((v) => (
+          <button key={v.id} className={`chip tool-chip${debugView === v.id ? ' active' : ''}`} onClick={() => onDebugView(debugView === v.id ? 0 : v.id)}>
+            {t(v.label)}
+          </button>
+        ))}
+        <button className={`chip tool-chip${refined ? ' active' : ''}`} aria-pressed={refined} onClick={() => onRefined(!refined)}>
+          {t('hair.refined')}
+        </button>
+        <button
+          className={`chip tool-chip${gpuPreferred() ? ' active' : ''}`}
+          aria-pressed={gpuPreferred()}
+          onClick={() => {
+            try {
+              if (gpuPreferred()) localStorage.removeItem('be.visionGpu');
+              else localStorage.setItem('be.visionGpu', '1');
+            } catch {
+              /* private mode */
+            }
+            state.restart();
+          }}
+        >
+          {t('hair.gpu')}
+        </button>
       </div>
-      <p className="muted small panel-hint">{t(n === 0 ? 'hair.noPose' : 'hair.hint')}</p>
-      {debug && (
-        <div className="debug-box">
-          <div className="tool-row">
-            {MASK_VIEWS.map((v) => (
-              <button key={v.id} className={`chip tool-chip${debugView === v.id ? ' active' : ''}`} onClick={() => onDebugView(debugView === v.id ? 0 : v.id)}>
-                {t(v.label)}
-              </button>
-            ))}
-            <button className={`chip tool-chip${refined ? ' active' : ''}`} aria-pressed={refined} onClick={() => onRefined(!refined)}>
-              {t('hair.refined')}
-            </button>
-            <button
-              className={`chip tool-chip${gpuPreferred() ? ' active' : ''}`}
-              aria-pressed={gpuPreferred()}
-              onClick={() => {
-                try {
-                  if (gpuPreferred()) localStorage.removeItem('be.visionGpu');
-                  else localStorage.setItem('be.visionGpu', '1');
-                } catch {
-                  /* private mode */
-                }
-                state.restart();
-              }}
-            >
-              {t('hair.gpu')}
-            </button>
-          </div>
-          <p className="muted small panel-hint">
-            {t('hair.debugTimes', {
-              d: layer.delegate,
-              n,
-              total: r(ms.total),
-              load: r(ms.load),
-              pose: r(ms.pose),
-              seg: r(ms.segment),
-              crops: r(ms.crops),
-              refine: r(ms.refine),
-            })}
-          </p>
-        </div>
-      )}
+      <p className="muted small panel-hint">
+        {t('hair.debugTimes', {
+          d: layer.delegate,
+          n: layer.persons.length,
+          total: r(ms.total),
+          load: r(ms.load),
+          pose: r(ms.pose),
+          seg: r(ms.segment),
+          crops: r(ms.crops),
+          refine: r(ms.refine),
+        })}
+      </p>
+      <p className="muted small panel-hint">{t('hair.debugStats', { stats })}</p>
     </div>
   );
 }

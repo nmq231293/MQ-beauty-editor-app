@@ -7,6 +7,7 @@ import type { EditState } from '../editor/editState';
 import type { InternalGainMap } from '../hdr/gainmap';
 import type { WarpField } from '../warp/field';
 import type { FieldLayers } from '../warp/engine';
+import { hairUniform } from '../hair/uniform';
 import { createFieldTexture, destroyMasks, getCore, makeBindGroup, pipelineFor, uploadCanvas, uploadGainMap, uploadMasks, UNIFORM_BYTES, writeFieldRect, writeUniforms, type Core, type MaskData, type MaskTextures } from './core';
 import { GPU_BUF, gpuCanvasP3, getGpu } from './device';
 
@@ -245,6 +246,7 @@ export class Display {
       toSrgb: this.toSrgb,
       maskView: this.masks && !this.original ? this.maskView : 0,
       person: this.person,
+      hair: this.masks && this.masksFor && !this.original ? hairUniform(edit.hair, this.masksFor.hairModel) : null,
     });
     const { device } = this.core;
     device.queue.writeBuffer(this.uniform, 0, this.u);

@@ -4,6 +4,8 @@
 // - Blur-Fusion foreground estimation (Forte & Pitie 2021): blurred F and B at analysis
 //   size; the renderer evaluates F = Fb + alpha (I - alpha Fb - (1 - alpha) Bb).
 // - Ownership: which detected person each pixel belongs to (smoothed pose masks).
+// - Hair colour model (hair vs skin) and the root-to-tip coordinate for ombré.
+import { pixelOklab } from '../hair/color';
 
 /** Mean over a (2r+1)^2 box, clamped at the borders (divides by the pixels inside). */
 export function boxMean(src: Float32Array, w: number, h: number, r: number, out: Float32Array, tmp: Float32Array): void {
@@ -739,6 +741,8 @@ export interface RefineInput {
   h: number;
   /** Analysis image, raw working-space RGBA. */
   rgba: Uint8ClampedArray;
+  /** The working space is Display P3 (else sRGB). */
+  p3: boolean;
   person: Float32Array;
   hair: Float32Array;
   /** Face-skin confidence (Selfie Multiclass), for people no detector found. */
@@ -759,6 +763,10 @@ export interface RefineOutput {
   own: Uint8Array;
   /** Ownership used for hair (hair-only geodesic pass), same size as `own`. */
   ownHair: Uint8Array;
+  /** rgba8, same size as `own`: r = root (0) -> tips (255) along the hair, g = zone where hair meets face skin, b = inner face. */
+  hairT: Uint8Array;
+  /** Hair and skin colour model per person (HAIR_MODEL_FLOATS each, see hairColorModel). */
+  hairModel: Float32Array;
   ow: number;
   oh: number;
   ms: Record<string, number>;
@@ -794,6 +802,19 @@ export function refine(inp: RefineInput): RefineOutput {
   const own = ownershipGeodesic(I, aP, inp.faceSkin, inp.persons, ow, oh);
   const ownHair = hairOwnership(I, aH, inp.persons, own, ow, oh);
   ms.own = now() - t;
+  t = now();
+  const heads = headCentres(inp.persons, ow, oh);
+  const tCoord = hairCoordinate(aH, w, h, ownHair, heads, ow, oh);
+  const zone = skinZone(inp.faceSkin, w, h, heads, ow, oh);
+  const inner = innerFace(inp.persons, ow, oh);
+  const hairT = new Uint8Array(ow * oh * 4);
+  for (let i = 0; i < ow * oh; i++) {
+    hairT[i * 4] = tCoord[i];
+    hairT[i * 4 + 1] = zone[i];
+    hairT[i * 4 + 2] = inner[i];
+  }
+  const hairModel = hairColorModel(inp.rgba, w, h, aH, inp.faceSkin, own, ownHair, ow, oh, inp.p3, Math.min(4, inp.persons.length));
+  ms.hair = now() - t;
   return {
     coefPerson: toHalf(cP),
     coefHair: toHalf(cH),
@@ -805,8 +826,306 @@ export function refine(inp: RefineInput): RefineOutput {
     bgHair: fbH.bg,
     own,
     ownHair,
+    hairT,
+    hairModel,
     ow,
     oh,
     ms,
   };
+}
+
+// ---- hair colour model and root-to-tip coordinate (Phase 5) ----
+
+/** Head centre (px of the ownership grid) and head width (px) per person. */
+function headCentres(persons: PersonSeed[], ow: number, oh: number): { x: number; y: number; head: number }[] {
+  const L = Math.max(ow, oh);
+  return persons.slice(0, 4).map((p) => {
+    const head = Math.max(2, p.head * L);
+    if (p.oval) {
+      let x = 0;
+      let y = 0;
+      const m = p.oval.length / 2;
+      for (let j = 0; j < p.oval.length; j += 2) {
+        x += p.oval[j] * ow;
+        y += p.oval[j + 1] * oh;
+      }
+      return { x: x / m, y: y / m, head };
+    }
+    // Pose only: the head centre sits a little above the nose.
+    const nx = p.pose ? p.pose[0] * ow : ow / 2;
+    const ny = p.pose ? p.pose[1] * oh : oh / 2;
+    return { x: nx, y: ny - 0.25 * head, head };
+  });
+}
+
+/**
+ * Root-to-tip coordinate for ombré: distance from the person's head centre, normalised
+ * per person between the 10th and 97th percentile of their hair's distances. Hair grows
+ * outwards from the scalp, so this runs from the hairline to the ends for long and short
+ * hair alike. Pixels between people mix by hair ownership.
+ */
+export function hairCoordinate(hairAlpha: Float32Array, w: number, h: number, ownHair: Uint8Array, heads: { x: number; y: number; head: number }[], ow: number, oh: number): Uint8Array {
+  const n = ow * oh;
+  const out = new Uint8Array(n);
+  if (!heads.length) return out;
+  const ha = downsample(hairAlpha, w, h, ow, oh);
+  const range = heads.map((c, k) => {
+    const d: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (ha[i] < 0.5 || ownHair[i * 4 + k] < 180) continue;
+      const x = i % ow;
+      d.push(Math.hypot(x - c.x, (i - x) / ow - c.y));
+    }
+    if (d.length < 32) return { lo: 0.5 * c.head, hi: 1.5 * c.head };
+    d.sort((a, b) => a - b);
+    const lo = d[Math.floor(0.1 * (d.length - 1))];
+    const hi = d[Math.floor(0.97 * (d.length - 1))];
+    return { lo, hi: Math.max(hi, lo + 0.25 * c.head) };
+  });
+  for (let i = 0; i < n; i++) {
+    const x = i % ow;
+    const y = (i - x) / ow;
+    let sw = 0;
+    let st = 0;
+    let best = Infinity;
+    let bestT = 0;
+    for (let k = 0; k < heads.length; k++) {
+      const c = heads[k];
+      const tk = Math.min(1, Math.max(0, (Math.hypot(x - c.x, y - c.y) - range[k].lo) / (range[k].hi - range[k].lo)));
+      const wk = ownHair[i * 4 + k] / 255;
+      sw += wk;
+      st += wk * tk;
+      const dn = Math.hypot(x - c.x, y - c.y) / c.head;
+      if (dn < best) {
+        best = dn;
+        bestT = tk;
+      }
+    }
+    // Outside everyone's ownership: the nearest head (keeps hair edges continuous).
+    const t = sw > 0.05 ? st / sw : bestT;
+    out[i] = (t * 255 + 0.5) | 0;
+  }
+  return out;
+}
+
+/**
+ * Where hair meets face skin (hairline, fringe, sideburns): face skin dilated by 8% of a
+ * head width, feathered. Inside it the shader measures how much of each pixel is hair by
+ * colour (skin vs hair), because the segmenter's soft edge there is too blurry: it either
+ * tints the skin between strands or leaves a dark line of fine hairs at the hairline.
+ */
+export function skinZone(faceSkin: Float32Array, w: number, h: number, heads: { head: number }[], ow: number, oh: number): Uint8Array {
+  const n = ow * oh;
+  const out = new Uint8Array(n);
+  const fs = downsample(faceSkin, w, h, ow, oh);
+  const head = heads.length ? Math.max(...heads.map((c) => c.head)) : 0.25 * Math.max(ow, oh);
+  const r = Math.max(2, 0.08 * head);
+  const d = distanceTo(fs, 0.5, ow, oh);
+  const z = new Float32Array(n);
+  for (let i = 0; i < n; i++) z[i] = 1 - smoothstep(0.6 * r, r, d[i]);
+  const tmp = new Float32Array(n);
+  const o = new Float32Array(n);
+  boxMean(z, ow, oh, 1, o, tmp);
+  for (let i = 0; i < n; i++) out[i] = (o[i] * 255 + 0.5) | 0;
+  return out;
+}
+
+/**
+ * Inner face (brows, eyes, nose, mouth): each face oval scaled to 75% around its centre,
+ * feathered. The hairline rule in the shader must not boost the matte's small values on
+ * dark facial features there.
+ */
+export function innerFace(persons: PersonSeed[], ow: number, oh: number): Uint8Array {
+  const n = ow * oh;
+  const m = new Float32Array(n);
+  for (const p of persons.slice(0, 4)) {
+    if (!p.oval) continue;
+    let cx = 0;
+    let cy = 0;
+    const k = p.oval.length / 2;
+    for (let j = 0; j < p.oval.length; j += 2) {
+      cx += p.oval[j] * ow;
+      cy += p.oval[j + 1] * oh;
+    }
+    cx /= k;
+    cy /= k;
+    const pts: [number, number][] = [];
+    for (let j = 0; j < p.oval.length; j += 2) pts.push([cx + (p.oval[j] * ow - cx) * 0.75, cy + (p.oval[j + 1] * oh - cy) * 0.75]);
+    fillPolygon(pts, ow, oh, (i) => (m[i] = 1));
+  }
+  const tmp = new Float32Array(n);
+  const o = new Float32Array(n);
+  boxMean(m, ow, oh, 2, o, tmp);
+  const out = new Uint8Array(n);
+  for (let i = 0; i < n; i++) out[i] = (o[i] * 255 + 0.5) | 0;
+  return out;
+}
+
+/** Chamfer (3-4) distance in px to the nearest pixel with v >= thr. */
+function distanceTo(v: Float32Array, thr: number, w: number, h: number): Float32Array {
+  const INF = 1e9;
+  const d = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) d[i] = v[i] >= thr ? 0 : INF;
+  const a = 1;
+  const b = Math.SQRT2;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      let m = d[i];
+      if (x > 0) m = Math.min(m, d[i - 1] + a);
+      if (y > 0) {
+        m = Math.min(m, d[i - w] + a);
+        if (x > 0) m = Math.min(m, d[i - w - 1] + b);
+        if (x < w - 1) m = Math.min(m, d[i - w + 1] + b);
+      }
+      d[i] = m;
+    }
+  for (let y = h - 1; y >= 0; y--)
+    for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x;
+      let m = d[i];
+      if (x < w - 1) m = Math.min(m, d[i + 1] + a);
+      if (y < h - 1) {
+        m = Math.min(m, d[i + w] + a);
+        if (x < w - 1) m = Math.min(m, d[i + w + 1] + b);
+        if (x > 0) m = Math.min(m, d[i + w - 1] + b);
+      }
+      d[i] = m;
+    }
+  return d;
+}
+
+/** Floats per person in `hairModel`. */
+export const HAIR_MODEL_FLOATS = 16;
+
+// Spread floors (OKLab): below these a class is "too narrow" and rejects its own texture.
+const SD_FLOOR = [0.035, 0.01, 0.012];
+const NU = 4; // Student-t degrees of freedom
+const PRIOR_HAIR = Math.log(0.7 / 0.3);
+
+interface ColorClass {
+  mu: number[];
+  sd: number[];
+}
+
+/** Student-t log-likelihood (diagonal scale), the same formula as the shader. */
+function tLogLik(L: number, a: number, b: number, c: ColorClass): number {
+  const z0 = (L - c.mu[0]) / c.sd[0];
+  const z1 = (a - c.mu[1]) / c.sd[1];
+  const z2 = (b - c.mu[2]) / c.sd[2];
+  return -0.5 * (NU + 3) * Math.log(1 + (z0 * z0 + z1 * z1 + z2 * z2) / NU) - Math.log(c.sd[0] * c.sd[1] * c.sd[2]);
+}
+
+/** Median and 1.4826 x MAD per channel (robust to the other class mixed in). */
+function robustFit(ch: Float32Array[], m: number): ColorClass {
+  const mu: number[] = [];
+  const sd: number[] = [];
+  const tmp = new Float32Array(m);
+  for (let c = 0; c < 3; c++) {
+    const v = ch[c].subarray(0, m);
+    tmp.set(v);
+    tmp.sort();
+    const med = tmp[m >> 1];
+    for (let i = 0; i < m; i++) tmp[i] = Math.abs(v[i] - med);
+    tmp.sort();
+    mu.push(med);
+    sd.push(Math.max(SD_FLOOR[c], 1.4826 * tmp[m >> 1]));
+  }
+  return { mu, sd };
+}
+
+function weightedFit(ch: Float32Array[], wgt: Float32Array, m: number): ColorClass | null {
+  let sw = 0;
+  for (let i = 0; i < m; i++) sw += wgt[i];
+  if (sw < 30) return null;
+  const mu: number[] = [];
+  const sd: number[] = [];
+  for (let c = 0; c < 3; c++) {
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = 0; i < m; i++) {
+      s1 += wgt[i] * ch[c][i];
+      s2 += wgt[i] * ch[c][i] * ch[c][i];
+    }
+    const mean = s1 / sw;
+    mu.push(mean);
+    sd.push(Math.max(SD_FLOOR[c], Math.sqrt(Math.max(0, s2 / sw - mean * mean))));
+  }
+  return { mu, sd };
+}
+
+/**
+ * Colour model per person: hair and face-skin colour as two Student-t classes in OKLab.
+ * Skin: face-skin pixels of the person, fitted robustly. Hair: pixels the hair matte is
+ * sure about, which still include skin seen between sparse strands (fringes, short hair),
+ * so the hair class is refined by a few EM steps: each sample's hair probability against
+ * the fixed skin class becomes its weight in the next hair fit. The shader uses both
+ * classes to keep skin between strands out of the recolour, faded out when the two
+ * classes overlap (blonde hair on light skin) because the split would then be guesswork.
+ * Layout per person: hair mu L a b, sd L a b, skin mu L a b, sd L a b, gate, valid, 0, 0.
+ */
+export function hairColorModel(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+  hairAlpha: Float32Array,
+  faceSkin: Float32Array | null,
+  own: Uint8Array,
+  ownHair: Uint8Array,
+  ow: number,
+  oh: number,
+  p3: boolean,
+  persons: number,
+): Float32Array {
+  const out = new Float32Array(4 * HAIR_MODEL_FLOATS);
+  const cap = Math.ceil((w * h) / 4);
+  const hc = [new Float32Array(cap), new Float32Array(cap), new Float32Array(cap)];
+  const sc = [new Float32Array(cap), new Float32Array(cap), new Float32Array(cap)];
+  const lab = { L: 0, a: 0, b: 0 };
+  for (let k = 0; k < Math.max(1, persons); k++) {
+    let nh = 0;
+    let ns = 0;
+    for (let y = 0; y < h; y += 2) {
+      const oy = Math.min(oh - 1, Math.floor((y * oh) / h));
+      for (let x = 0; x < w; x += 2) {
+        const i = y * w + x;
+        const oi = (oy * ow + Math.min(ow - 1, Math.floor((x * ow) / w))) * 4 + k;
+        const isHair = hairAlpha[i] > 0.8 && (persons === 0 || ownHair[oi] >= 180);
+        const isSkin = !!faceSkin && faceSkin[i] > 0.7 && hairAlpha[i] < 0.3 && (persons === 0 || own[oi] >= 180);
+        if (!isHair && !isSkin) continue;
+        pixelOklab(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], p3, lab);
+        const dst = isHair ? hc : sc;
+        const j = isHair ? nh++ : ns++;
+        dst[0][j] = lab.L;
+        dst[1][j] = lab.a;
+        dst[2][j] = lab.b;
+      }
+    }
+    const o = k * HAIR_MODEL_FLOATS;
+    if (nh < 50) {
+      out.set([0.3, 0, 0, 0.08, 0.02, 0.02], o); // neutral guess, no skin split
+      continue;
+    }
+    let hair = robustFit(hc, nh);
+    let gate = 0;
+    if (ns >= 50) {
+      const skin = robustFit(sc, ns);
+      const wgt = new Float32Array(nh);
+      for (let it = 0; it < 4; it++) {
+        for (let j = 0; j < nh; j++) {
+          const d = tLogLik(hc[0][j], hc[1][j], hc[2][j], hair) - tLogLik(hc[0][j], hc[1][j], hc[2][j], skin) + PRIOR_HAIR;
+          wgt[j] = 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, d))));
+        }
+        hair = weightedFit(hc, wgt, nh) ?? hair;
+      }
+      // Separation of the classes (means apart in units of their combined spread).
+      let sep = 0;
+      for (let c = 0; c < 3; c++) sep += (hair.mu[c] - skin.mu[c]) ** 2 / (hair.sd[c] ** 2 + skin.sd[c] ** 2);
+      gate = smoothstep(1.5, 3, Math.sqrt(sep));
+      out.set([...skin.mu, ...skin.sd], o + 6);
+    }
+    out.set([...hair.mu, ...hair.sd], o);
+    out.set([gate, 1], o + 12);
+  }
+  return out;
 }

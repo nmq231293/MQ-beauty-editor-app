@@ -15,7 +15,7 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | 2b | Person layer (masks, edges, clean plate) | Part 1 (masks, edges, decontamination) done 2026-12-09 (v0.6.4; leftovers go to the Phase 5 manual fixes); part 2 (clean plate, Lock background) after Phase 5 | Opus 5.5 / high | Added in design review; delivered to the user as a "Lock background" (Khoá nền) toggle like Meitu's |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 4 | Body and posture | Not started | Opus 5.5 / high, then Sonnet for tuning | |
-| 5 | Hair | Not started | Opus 5.5 / high, then Sonnet for tuning | |
+| 5 | Hair | Part 1 (colour, ombré, shine) built 2026-12-09 (v0.7.0), testing on iPhone; part 2 ("this is her hair" scribble, add/erase hair brush) next | Opus 5.5 / high, then Sonnet for tuning | Hair volume / hairline warps come after 2b part 2 |
 | 6 | Polish and performance | Not started | Sonnet 5.5 / medium | |
 | 7 | Release | Not started | Sonnet 5.5 / medium | |
 
@@ -142,12 +142,17 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Version 0.6.4 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
+| 2026-12-09 | Phase 5 hair colour: recolour in OKLab on the decontaminated hair colour F, composited as I + a (F' − F); target sets mean lightness and hue, the pixel keeps its offset from the hair's mean lightness (texture), stretched when lightening |
+| 2026-12-09 | Phase 5 hair vs skin: per-person colour model (hair and face-skin Student-t classes in OKLab, hair class cleaned by 4 EM steps). Near face skin the colour decides how much of each pixel is hair (max of 1 − P(skin) and skin→hair unmixing); faded out when hair and skin colours overlap (gate) and never boosted inside the face (75% face oval) |
+| 2026-12-09 | Phase 5 ombré coordinate: distance from the head centre, normalised per person (10th–97th percentile of their hair) |
+| 2026-12-09 | Hair edits run before Adjust in the shader (same raw space as masks and colour model); exports re-use the cached person layer |
 ## Changelog
 
 Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 5 | v0.7.0: Hair tab: hair colour (12 presets + custom picker, intensity), ombré (tips colour, length), shine, per person in group photos; skin between strands and at the hairline kept out by a hair/skin colour model; hair edits in exports; Reset hair; debug views Skin split and Root → tip |
 | 2026-12-09 | 2b | v0.6.4: cleaner hair split where faces almost touch; Phase 2b part 1 closed |
 | 2026-12-09 | 2b | v0.6.3: hair follows hair: locks resting on a neighbour's clothes stay with their owner |
 | 2026-12-09 | 2b | v0.6.2: group photos: each person's hair stays theirs (face-only seeds); models on the CPU by default (no 30 s first run) |
@@ -182,6 +187,11 @@ Newest first. One line per change, with the phase.
 
 ## Open issues
 
+- Phase 5 (v0.7.0): where hair touches a background of the same colour (dark-brown wood behind dark hair, IMG_6675 right side) the hair matte bleeds a few pixels into the background and that strip is recoloured. Colour cannot separate them; the Phase 5 part 2 erase brush is the fix.
+- Phase 5: very short faded hair at the temples (skin + stubble) turns pale with light colours; the hairline keeps a slightly darker strip where the original had hairline shadow. Both look like real bleached hair more than like errors, but are not Meitu-clean.
+- Phase 5: skin protection uses face skin only; skin between long strands over the neck or shoulders is not protected (body-skin class not used yet).
+- Phase 5: IMG_5673: the small patch of the middle woman's hair beside the right woman's chin still takes the right woman's colour (2b ownership leftover); part 2 scribble fixes it.
+
 - `npm audit` reports 4 moderate issues in glob/minimatch via workbox-build (build-time only, not shipped to the phone). Do not run `npm audit fix --force`: it downgrades vite-plugin-pwa. Recheck when vite-plugin-pwa updates.
 
 - Size estimate encodes a 640 px copy and scales by pixel count, so it usually overestimates (headless test: 91 KB estimate vs 56 KB actual on a flat synthetic image). Record estimate vs actual on real photos (logged as `[export] … (estimate …)` with ?debug=1) to calibrate.
@@ -212,6 +222,33 @@ Newest first. One line per change, with the phase.
 - Cloud tests: headless Chrome needs `--enable-unsafe-swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --disable-vulkan-fallback-to-gl-for-testing` for WebGPU canvases to show and read back (other flag sets render black). Frame times there are software rendering and say nothing about the phones.
 
 ## Test results
+
+### Phase 5 part 1 – cloud workspace (headless Chrome), v0.7.0, 2026-12-09
+
+Photos: IMG_5673 (group of 3, close selfie), IMG_6675 (short dark hair, sharp hairline, wood background).
+
+| Check | Result |
+| --- | --- |
+| Colour presets (Honey blonde, Soft black, Rose pink), ombré (Lavender tips), shine on the right woman in IMG_5673 | Pass: only her hair changes; fringe recoloured, forehead and cheeks untouched |
+| Colour model IMG_6675: hair L 0.29 ± 0.09, skin L 0.74 ± 0.11, gate 1.00 | Pass |
+| Hairline IMG_6675 (Honey blonde), centre column through the 25 px hair→skin transition | Pass after two fixes: first build left the transition unchanged (dark/grey outline, the classifier called mixed pixels skin); with unmixing the transition goes to honey and fades into skin. The earlier attempt's pale band on the forehead is gone |
+| Brows, lashes, lips with Rose pink (IMG_5673) | Pass after the inner-face rule (the hairline rule had boosted small matte values there) |
+| PNG export 1080 px with ombré + shine | Pass: matches the screen, P3 profile |
+| tsc, vite build | Pass |
+
+Not testable here: speed on the phones, Safari's colour picker, HEIC photos, long/curly hair on busy backgrounds.
+
+### Phase 5 part 1 – iPhone checklist (v0.7.0)
+
+| Check | 12 Pro Max | 14 Pro Max |
+| --- | --- | --- |
+| Each preset on dark hair and on light/brown hair looks like hair, not paint | | |
+| Hairline and fringe: no pale or dark line on the forehead | | |
+| Group photo: person chips, each person keeps their own colour | | |
+| Ombré: tips colour from the ends; length slider moves the blend | | |
+| Shine slider; custom colour picker; Reset hair; undo/redo | | |
+| Slider drags stay smooth with a colour on | | |
+| Export JPEG (HDR on) and PNG: hair colour in the file, HDR still bright | | |
 
 ### Phase 2b part 1 – cloud workspace (headless Chrome), v0.6.0, 2026-12-09
 

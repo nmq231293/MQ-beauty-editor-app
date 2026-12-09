@@ -6,7 +6,7 @@ export type RefineResponse = { ok: true; out: RefineOutput } | { ok: false; erro
 self.onmessage = (e: MessageEvent<RefineInput>) => {
   try {
     const out = refine(e.data);
-    const transfer = [out.coefPerson, out.coefHair, out.rawPerson, out.rawHair, out.fgPerson, out.bgPerson, out.fgHair, out.bgHair, out.own, out.ownHair]
+    const transfer = [out.coefPerson, out.coefHair, out.rawPerson, out.rawHair, out.fgPerson, out.bgPerson, out.fgHair, out.bgHair, out.own, out.ownHair, out.hairT, out.hairModel]
       .filter((a): a is NonNullable<typeof a> => !!a)
       .map((a) => a.buffer);
     (self as unknown as Worker).postMessage({ ok: true, out } satisfies RefineResponse, transfer);

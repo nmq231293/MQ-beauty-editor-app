@@ -3,8 +3,10 @@
 // Everything is stored at the analysis size (long side 1024) in a form the renderer
 // evaluates per output pixel, so the same data serves the screen and any export size.
 import type { Photo } from '../editor/photo';
+import type { MaskData } from '../gpu/core';
 import type { RefineInput, RefineOutput } from './refine';
 import type { RefineResponse } from '../workers/refine.worker';
+import { workingColorSpace } from '../editor/canvas';
 import { detect, type PersonInfo } from './detect';
 import { fallBackToCpu, loadVision, resetVision, visionCached } from './models';
 
@@ -38,6 +40,13 @@ interface Prep {
 }
 
 const preps = new WeakMap<Photo, Prep>();
+
+/** Renderer view of a layer; `raw` swaps in the unrefined mattes (debug). */
+export function toMaskData(l: PersonLayer, raw = false): MaskData {
+  const m = l.maps;
+  const useRaw = raw && !!m.rawPerson && !!m.rawHair;
+  return { ...m, w: l.w, h: l.h, coefPerson: useRaw ? m.rawPerson! : m.coefPerson, coefHair: useRaw ? m.rawHair! : m.coefHair };
+}
 
 /** Keep raw (unrefined) masks for the debug comparison view. */
 let keepRaw = false;
@@ -105,7 +114,7 @@ async function run(photo: Photo, emit: (p: PrepProgress) => void): Promise<Perso
   }
   const tDetect = performance.now();
   at('refine', 0);
-  const input: RefineInput = { w: raw.w, h: raw.h, rgba: raw.rgba, person: raw.person, hair: raw.hair, faceSkin: raw.faceSkin, persons: raw.persons.map(({ pose, oval, head }) => ({ pose, oval, head })), keepRaw };
+  const input: RefineInput = { w: raw.w, h: raw.h, rgba: raw.rgba, p3: workingColorSpace() === 'display-p3', person: raw.person, hair: raw.hair, faceSkin: raw.faceSkin, persons: raw.persons.map(({ pose, oval, head }) => ({ pose, oval, head })), keepRaw };
   const maps = await refineInWorker(input);
   at('refine', 1);
   const ms: Record<string, number> = {
