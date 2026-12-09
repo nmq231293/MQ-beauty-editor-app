@@ -93,7 +93,7 @@ export const HAIR_PRESETS: HairPreset[] = [
   { id: 'chestnut', hex: '#6b3d24' },
   { id: 'milkTea', hex: '#8c6a52' },
   { id: 'honey', hex: '#b5824f' },
-  { id: 'ashBlonde', hex: '#b3a68f' },
+  { id: 'ashBlonde', hex: '#b5a390' },
   { id: 'silver', hex: '#b9babf' },
   { id: 'copper', hex: '#a24e28' },
   { id: 'burgundy', hex: '#5c1c2a' },

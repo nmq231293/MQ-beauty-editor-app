@@ -15,7 +15,7 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | 2b | Person layer (masks, edges, clean plate) | Part 1 (masks, edges, decontamination) done 2026-12-09 (v0.6.4; leftovers go to the Phase 5 manual fixes); part 2 (clean plate, Lock background) after Phase 5 | Opus 5.5 / high | Added in design review; delivered to the user as a "Lock background" (Khoá nền) toggle like Meitu's |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 4 | Body and posture | Not started | Opus 5.5 / high, then Sonnet for tuning | |
-| 5 | Hair | Part 1 (colour, ombré, shine) built 2026-12-09 (v0.7.0), testing on iPhone; part 2 ("this is her hair" scribble, add/erase hair brush) next | Opus 5.5 / high, then Sonnet for tuning | Hair volume / hairline warps come after 2b part 2 |
+| 5 | Hair | Part 1 (colour, ombré, shine) built 2026-12-09 (v0.7.0); v0.7.1 recalibrated on Meitu's results after the 14 Pro Max test (light colours looked fake), testing; part 2 ("this is her hair" scribble, add/erase hair brush) next | Opus 5.5 / high, then Sonnet for tuning | Hair volume / hairline warps come after 2b part 2 |
 | 6 | Polish and performance | Not started | Sonnet 5.5 / medium | |
 | 7 | Release | Not started | Sonnet 5.5 / medium | |
 
@@ -146,12 +146,15 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Phase 5 hair vs skin: per-person colour model (hair and face-skin Student-t classes in OKLab, hair class cleaned by 4 EM steps). Near face skin the colour decides how much of each pixel is hair (max of 1 − P(skin) and skin→hair unmixing); faded out when hair and skin colours overlap (gate) and never boosted inside the face (75% face oval) |
 | 2026-12-09 | Phase 5 ombré coordinate: distance from the head centre, normalised per person (10th–97th percentile of their hair) |
 | 2026-12-09 | Hair edits run before Adjust in the shader (same raw space as masks and colour model); exports re-use the cached person layer |
+| 2026-12-10 | Hair colour calibrated on Meitu (IMG_5673 group with purple/ash, IMG_6675 burgundy): mean lightness mu' = mu + D (1 − e^(−gap/D)), D = 0.28 × intensity (0.4 when darkening); texture scaled by (mu'+0.05)/(mu+0.05); chroma = swatch chroma, ≤ 0.22 L; intensity scales the transform instead of cross-fading |
+| 2026-12-10 | Hair matte soft edge (alpha < 0.98) scaled by hair-colour likeness (1 within 5 spreads of the hair class, 0 beyond 9); a/b spread floors 0.005 |
 ## Changelog
 
 Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-10 | 5 | v0.7.1: hair colour recalibrated on Meitu's results: lightness moves part way to the colour with diminishing returns (no more pale wig look on dark hair), shadows kept, full colour strength (no cross-fade with the grey original), out-of-gamut colours lose chroma instead of shifting hue; hair-coloured test on the matte's soft edge removes the haze on dark wood next to dark hair; warmer Ash blonde |
 | 2026-12-09 | 5 | v0.7.0: Hair tab: hair colour (12 presets + custom picker, intensity), ombré (tips colour, length), shine, per person in group photos; skin between strands and at the hairline kept out by a hair/skin colour model; hair edits in exports; Reset hair; debug views Skin split and Root → tip |
 | 2026-12-09 | 2b | v0.6.4: cleaner hair split where faces almost touch; Phase 2b part 1 closed |
 | 2026-12-09 | 2b | v0.6.3: hair follows hair: locks resting on a neighbour's clothes stay with their owner |
@@ -187,7 +190,8 @@ Newest first. One line per change, with the phase.
 
 ## Open issues
 
-- Phase 5 (v0.7.0): where hair touches a background of the same colour (dark-brown wood behind dark hair, IMG_6675 right side) the hair matte bleeds a few pixels into the background and that strip is recoloured. Colour cannot separate them; the Phase 5 part 2 erase brush is the fix.
+- Phase 5: v0.7.1 removed the haze on the dark wood beside dark hair (IMG_6675) by colour; a background of the same colour as the hair (brown hair on brown wood) still gets it → part 2 erase brush. Glasses arms at the temples are recoloured (grey metal looks like a hair highlight) → erase brush.
+- Phase 5: light colours on very dark hair stay mid-tone (silver on black reads as dark grey, like Meitu); pastel results would need bleach-like lifting, which looked fake in v0.7.0.
 - Phase 5: very short faded hair at the temples (skin + stubble) turns pale with light colours; the hairline keeps a slightly darker strip where the original had hairline shadow. Both look like real bleached hair more than like errors, but are not Meitu-clean.
 - Phase 5: skin protection uses face skin only; skin between long strands over the neck or shoulders is not protected (body-skin class not used yet).
 - Phase 5: IMG_5673: the small patch of the middle woman's hair beside the right woman's chin still takes the right woman's colour (2b ownership leftover); part 2 scribble fixes it.
@@ -222,6 +226,18 @@ Newest first. One line per change, with the phase.
 - Cloud tests: headless Chrome needs `--enable-unsafe-swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --disable-vulkan-fallback-to-gl-for-testing` for WebGPU canvases to show and read back (other flag sets render black). Frame times there are software rendering and say nothing about the phones.
 
 ## Test results
+
+### Phase 5 – v0.7.1 recalibration against Meitu, 2026-12-10
+
+14 Pro Max test of v0.7.0 (user): dark colours (Chestnut, Burgundy) fine, light colours (Rose pink, Silver grey, Lavender) looked fake; HDR fine. The user supplied Meitu results of IMG_6675 (burgundy) and IMG_5673 (purple / brown / ash), aligned pixel-exactly with our test photos, so hair pixels were compared per input-lightness bin (Meitu's global tone curve removed using non-hair pixels).
+
+| Case | Median hair L: original → Meitu | v0.7.0 | v0.7.1 |
+| --- | --- | --- | --- |
+| Left woman, black → purple (our Lavender) | 0.303 → 0.450, chroma 0.094 | 0.545, chroma 0.056 | 0.457, chroma 0.080 |
+| Right woman, brown → ash (our Ash blonde) | 0.374 → 0.514 | 0.630 | 0.539 |
+| IMG_6675 burgundy | 0.298 → 0.315 | 0.330 | 0.336 (chroma 0.07 vs Meitu 0.04) |
+
+Remaining difference: the darkest ~3 % of strands are 0.05 L lighter than Meitu's. Visual check: purple and ash look like Meitu's; Rose pink, Silver grey, Lavender, Honey blonde on IMG_6675 keep depth and texture. Wood haze right of the head gone (Skin split view shows it removed by colour).
 
 ### Phase 5 part 1 – cloud workspace (headless Chrome), v0.7.0, 2026-12-09
 

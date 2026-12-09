@@ -142,7 +142,7 @@ fn toOklab(c: vec3f) -> vec3f {
     dot(q, vec3f(0.0259040371, 0.7827717662, -0.8086757660)));
 }
 
-fn fromOklab(lab: vec3f) -> vec3f {
+fn oklabToLin(lab: vec3f) -> vec3f {
   let q = vec3f(
     dot(lab, vec3f(1.0, 0.3963377774, 0.2158037573)),
     dot(lab, vec3f(1.0, -0.1055613458, -0.0638541728)),
@@ -153,6 +153,19 @@ fn fromOklab(lab: vec3f) -> vec3f {
     dot(lms, vec3f(-1.2684380046, 2.6097574011, -0.3413193965)),
     dot(lms, vec3f(-0.0041960863, -0.7034186147, 1.7076147010)));
   if (u.mask.w < 0.5) { l = SRGB_TO_P3 * l; }
+  return l;
+}
+
+// Out-of-gamut colours lose chroma (same lightness and hue) instead of being clipped
+// per channel, which would shift the hue.
+fn fromOklab(lab: vec3f) -> vec3f {
+  var c = lab;
+  var l = oklabToLin(c);
+  for (var i = 0; i < 6; i++) {
+    if (all(l >= vec3f(-0.001)) && all(l <= vec3f(1.001))) { break; }
+    c = vec3f(c.x, c.yz * 0.8);
+    l = oklabToLin(c);
+  }
   return clamp(toEnc(l), vec3f(0.0), vec3f(1.0));
 }
 
@@ -162,16 +175,24 @@ fn softTop(x: f32) -> f32 {
   return 0.88 + 0.12 * (1.0 - exp(-(x - 0.88) / 0.12));
 }
 
-// One hair pixel in a new colour: the target sets the average lightness and the hue; the
-// pixel keeps its offset from the hair's mean lightness (strands, highlights), stretched
-// when lightening (dark hair has compressed texture). Chroma follows lightness: less in
-// shadows, less in bright highlights.
-fn recolor(lab: vec3f, tgt: vec3f, mu: f32, sd: f32) -> vec3f {
-  let s = clamp((tgt.x + 0.1) / (mu + 0.1), 0.6, 2.2);
-  let r = 3.0 * max(sd, 0.03); // offsets beyond ~3 sd are glare, not strand texture
-  let l = softTop(tgt.x + s * r * tanh((lab.x - mu) / r));
-  let ck = clamp(l / max(tgt.x, 0.05), 0.3, 1.0) * (1.0 - 0.6 * smoothstep(max(tgt.x, 0.5), 1.0, l));
-  return vec3f(l, tgt.yz * ck);
+// One hair pixel in a new colour, calibrated on Meitu's results (IMG_5673, IMG_6675):
+// - the hair's mean lightness moves towards the colour's only part of the way, with
+//   diminishing returns (dye on dark hair, not paint): mu' = mu + D (1 - exp(-gap / D));
+// - the pixel keeps its offset from the mean (strands, shadows), scaled with the mean;
+// - full target chroma, capped in dark strands (C <= 0.22 L) and eased in highlights.
+// u = intensity (0..1) scales the lightness reach and the colour, so u = 0 is the original.
+fn recolor(lab: vec3f, tgt: vec3f, mu: f32, sd: f32, u: f32) -> vec3f {
+  let gap = tgt.x - mu;
+  let reach = select(0.4, 0.28, gap > 0.0) * u;
+  let m2 = mu + sign(gap) * reach * (1.0 - exp(-abs(gap) / max(reach, 1e-4)));
+  let s = clamp((m2 + 0.05) / (mu + 0.05), 0.6, 2.0);
+  let r = 4.0 * max(sd, 0.03); // offsets beyond ~4 sd are glare, not strand texture
+  let l = softTop(m2 + s * r * tanh((lab.x - mu) / r));
+  let ct = length(tgt.yz);
+  let k = min(1.0, 1.25 * u);
+  let c = min(ct * k, 0.22 * l) * (1.0 - 0.5 * smoothstep(0.82, 1.0, l));
+  let ab = mix(lab.yz, tgt.yz * (c / max(ct, 1e-4)), k);
+  return vec3f(l, ab);
 }
 
 fn hairLook(k: i32, lab: vec3f, t: f32) -> vec3f {
@@ -181,12 +202,11 @@ fn hairLook(k: i32, lab: vec3f, t: f32) -> vec3f {
   let mu = u.hm[4 * k].x;
   let sd = u.hm[4 * k].w;
   var res = lab;
-  if (c1.w > 0.5) { res = recolor(lab, c1.xyz, mu, sd); }
+  if (c1.w > 0.5) { res = recolor(lab, c1.xyz, mu, sd, p.z); }
   if (c2.w > 0.5) {
     let st = 1.0 - p.x;
-    res = mix(res, recolor(lab, c2.xyz, mu, sd), smoothstep(st - 0.18, st + 0.18, t));
+    res = mix(res, recolor(lab, c2.xyz, mu, sd, p.z), smoothstep(st - 0.18, st + 0.18, t));
   }
-  res = mix(lab, res, p.z);
   if (p.y > 0.0) {
     // Shine: lift strands brighter than the hair's mean, a little more texture contrast.
     let hw = smoothstep(0.3, 2.2, (lab.x - mu) / max(sd, 0.02));
@@ -262,6 +282,25 @@ fn editAlpha(uv: vec2f, i: vec3f, labI: vec3f, labF: vec3f, o: vec4f) -> f32 {
   return mix(ag, byColour, zone * gate);
 }
 
+// How hair-coloured a pixel is for the owners here: 1 within 5 spreads of the hair class,
+// 0 beyond 9 (wood, wall, clothes). Only used on the matte's soft edge, where the guided
+// filter also gives some alpha to dark background next to dark hair.
+fn hairColoured(labI: vec3f, o: vec4f) -> f32 {
+  var g = 0.0;
+  var sw = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let w = o[k];
+    let m0 = u.hm[4 * k];
+    let m1 = u.hm[4 * k + 1];
+    if (w > 0.002 && u.hm[4 * k + 3].y > 0.0) {
+      let z = (labI - m0.xyz) / vec3f(m0.w, m1.xy);
+      g += w * (1.0 - smoothstep(5.0, 9.0, length(z)));
+      sw += w;
+    }
+  }
+  return select(1.0, g / sw, sw > 1e-3);
+}
+
 // Recolour the decontaminated hair colour F and put it back with the hair alpha:
 // I = a F + (1 - a) B, so the new pixel is I + a (F' - F). Each person's look is weighted
 // by their share of the hair here.
@@ -269,8 +308,9 @@ fn hairEdit(i: vec3f, uv: vec2f) -> vec3f {
   let o = textureSampleLevel(ownH, smp, uv, 0.0);
   let labI = toOklab(i);
   let labF = toOklab(textureSampleLevel(fgH, smp, uv, 0.0).rgb);
-  let a = editAlpha(uv, i, labI, labF, o);
+  var a = editAlpha(uv, i, labI, labF, o);
   if (a < 0.002) { return i; }
+  a *= mix(hairColoured(labI, o), 1.0, smoothstep(0.9, 0.98, hairMatte(uv, i)));
   let t = textureSampleLevel(hairT, smp, uv, 0.0).r;
   let f = decontam(fgH, bgH, uv, a, i);
   let lab = toOklab(f);
@@ -282,11 +322,12 @@ fn hairEdit(i: vec3f, uv: vec2f) -> vec3f {
   return clamp(i + a * d, vec3f(0.0), vec3f(1.0));
 }
 
-// Debug view 6: the edit's hair alpha; yellow where colour took it below the matte.
+// Debug view 6: the edit's hair alpha; yellow where colour (skin, background) took it below the matte.
 fn skinView(uv: vec2f, i: vec3f, c: vec3f) -> vec3f {
   let o = textureSampleLevel(ownH, smp, uv, 0.0);
   let ag = hairMatte(uv, i);
-  let a = editAlpha(uv, i, toOklab(i), toOklab(textureSampleLevel(fgH, smp, uv, 0.0).rgb), o);
+  let labI = toOklab(i);
+  let a = editAlpha(uv, i, labI, toOklab(textureSampleLevel(fgH, smp, uv, 0.0).rgb), o) * mix(hairColoured(labI, o), 1.0, smoothstep(0.9, 0.98, ag));
   let cut = clamp(ag - a, 0.0, 1.0);
   return mix(mix(c, vec3f(1.0, 0.22, 0.55), 0.65 * a), vec3f(1.0, 0.85, 0.0), 0.8 * cut);
 }

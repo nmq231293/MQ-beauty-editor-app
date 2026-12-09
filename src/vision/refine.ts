@@ -999,7 +999,7 @@ function distanceTo(v: Float32Array, thr: number, w: number, h: number): Float32
 export const HAIR_MODEL_FLOATS = 16;
 
 // Spread floors (OKLab): below these a class is "too narrow" and rejects its own texture.
-const SD_FLOOR = [0.035, 0.01, 0.012];
+const SD_FLOOR = [0.035, 0.005, 0.005];
 const NU = 4; // Student-t degrees of freedom
 const PRIOR_HAIR = Math.log(0.7 / 0.3);
 
