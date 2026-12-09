@@ -24,9 +24,21 @@ const SPACING = 0.2;
 const PUSH_FOLLOW = 0.35;
 /** ...up to this many radii in total per stroke. */
 const PUSH_STROKE_MAX = 0.5;
-/** Classic Push: content moves this fraction of the drag, at most CLASSIC_MAX_MOVE radii. */
+/**
+ * Classic Push: the area that moves grows with the drag (CLASSIC_REACH × drag, between 1
+ * and 2 brush radii), so a long drag started near an edge still catches it, and the
+ * move is a fraction of the drag, at most CLASSIC_MAX_MOVE of that area (fold-free).
+ */
 const CLASSIC_FOLLOW = 0.4;
-const CLASSIC_MAX_MOVE = 0.3;
+const CLASSIC_REACH = 0.5;
+const CLASSIC_MAX_REACH = 2;
+/** ...and at most this many L units (a fifth of the photo's long side), to keep frames fast. */
+const CLASSIC_MAX_REACH_L = 0.2;
+const CLASSIC_MAX_MOVE = 0.35;
+/** Classic follows the finger with a short lag (time constant, s) and glides on after it stops. */
+const CLASSIC_EASE = 0.07;
+/** Push strokes relax into their smoothed shape over this time (ms) after the finger lifts. */
+const SETTLE_MS = 220;
 /** Enlarge/Shrink amount: first dab, per dab while moving, per second while held. */
 const FIRST_AMOUNT = 0.04;
 const MOVE_AMOUNT = 0.01;
@@ -48,7 +60,29 @@ export function useLiquifyBrush(
   settingsRef.current = settings;
   const onStrokeRef = useRef(onStroke);
   onStrokeRef.current = onStroke;
-  const state = useRef({ x: 0, y: 0, sx: 0, sy: 0, radius: 0, lastMove: 0, raf: 0, lastFrame: 0, used: 0, active: false, classic: false, tool: 'push' as LiquifyTool });
+  const state = useRef({
+    x: 0,
+    y: 0,
+    sx: 0,
+    sy: 0,
+    radius: 0,
+    lastMove: 0,
+    raf: 0,
+    lastFrame: 0,
+    used: 0,
+    active: false,
+    classic: false,
+    tool: 'push' as LiquifyTool,
+    // Classic: target drag (finger - start), the eased drag shown, and `finishing` (finger up, still gliding).
+    tx: 0,
+    ty: 0,
+    ex: 0,
+    ey: 0,
+    ax: 0,
+    ay: 0,
+    finishing: false,
+    settleRaf: 0,
+  });
 
   return useMemo<BrushHandlers>(() => {
     const liq = engine.liquify;
@@ -79,10 +113,75 @@ export function useLiquifyBrush(
       s.raf = requestAnimationFrame(holdLoop);
     };
 
+    /** Apply the Classic effect for drag (dx, dy) from the start point. */
+    const applyClassic = (dx: number, dy: number) => {
+      const len = Math.hypot(dx, dy);
+      if (s.tool === 'push') {
+        const cap = Math.max(s.radius, Math.min(s.radius * CLASSIC_MAX_REACH, CLASSIC_MAX_REACH_L));
+        const reach = Math.min(cap, Math.max(s.radius, len * CLASSIC_REACH));
+        const move = Math.min(len * CLASSIC_FOLLOW, reach * CLASSIC_MAX_MOVE);
+        const k = len > 0 ? move / len : 0;
+        liq.drag(s.sx, s.sy, dx * k, dy * k, reach);
+      } else {
+        // Drag distance sets the amount: full at one radius from the start.
+        liq.drag(s.sx, s.sy, Math.min(1, len / s.radius) * STROKE_MAX, 0);
+      }
+    };
+
+    /** After a push stroke: ease the field into its smoothed shape. */
+    const startSettle = () => {
+      cancelAnimationFrame(s.settleRaf);
+      const t0 = performance.now();
+      const step = (t: number) => {
+        const u = Math.min(1, (t - t0) / SETTLE_MS);
+        if (!liq.settleFrame(1 - (1 - u) ** 3)) return;
+        redraw();
+        if (u < 1) s.settleRaf = requestAnimationFrame(step);
+      };
+      s.settleRaf = requestAnimationFrame(step);
+    };
+
+    const commit = () => {
+      const stroke = liq.end();
+      if (stroke) {
+        onStrokeRef.current(stroke);
+        if (stroke.tool === 'push' || stroke.tool === 'classic-push') startSettle();
+      }
+      redraw();
+    };
+
+    /** Classic: finish a stroke that is still gliding after the finger lifted. */
+    const finishClassic = () => {
+      if (!s.finishing) return;
+      s.finishing = false;
+      cancelAnimationFrame(s.raf);
+      applyClassic(s.tx, s.ty);
+      commit();
+    };
+
+    const classicLoop = (t: number) => {
+      const dt = Math.min(0.05, (t - s.lastFrame) / 1000);
+      s.lastFrame = t;
+      const a = 1 - Math.exp(-dt / CLASSIC_EASE);
+      s.ex += (s.tx - s.ex) * a;
+      s.ey += (s.ty - s.ey) * a;
+      const settled = Math.hypot(s.tx - s.ex, s.ty - s.ey) < s.radius * 0.002;
+      if (s.finishing && settled) return finishClassic();
+      // Skip frames where the shown drag barely changed (finger resting).
+      if (Math.hypot(s.ex - s.ax, s.ey - s.ay) > s.radius * 0.001) {
+        s.ax = s.ex;
+        s.ay = s.ey;
+        applyClassic(s.ex, s.ey);
+        redraw();
+      }
+      s.raf = requestAnimationFrame(classicLoop);
+    };
+
     return {
       ringRadius: () => ringRadiusCss(settingsRef.current.size),
       anchor: () => (s.active && s.classic ? { x: s.sx * lWork, y: s.sy * lWork } : null),
       start(x, y, view) {
+        finishClassic();
         const { tool, style, size } = settingsRef.current;
         // Screen-size brush -> L units at the current zoom, at least 3 grid cells.
         s.radius = Math.max(3 / LIQUIFY_GRID, ringRadiusCss(size) / view.s / lWork);
@@ -94,6 +193,9 @@ export function useLiquifyBrush(
         s.classic = style === 'classic' && tool !== 'restore'; // Restore is always painted
         if (s.classic) {
           liq.begin(`classic-${tool}`, s.radius);
+          s.tx = s.ty = s.ex = s.ey = s.ax = s.ay = 0;
+          s.lastFrame = performance.now();
+          s.raf = requestAnimationFrame(classicLoop);
           redraw();
           return;
         }
@@ -110,21 +212,9 @@ export function useLiquifyBrush(
         const nx = x / lWork;
         const ny = y / lWork;
         if (s.classic) {
-          let vx = nx - s.sx;
-          let vy = ny - s.sy;
-          const len = Math.hypot(vx, vy);
-          if (s.tool === 'push') {
-            // One move of the start circle by a fraction of the drag, capped.
-            const move = Math.min(len * CLASSIC_FOLLOW, s.radius * CLASSIC_MAX_MOVE);
-            const k = len > 0 ? move / len : 0;
-            vx *= k;
-            vy *= k;
-            liq.drag(s.sx, s.sy, vx, vy);
-          } else {
-            // Drag distance sets the amount: full at one radius from the start.
-            liq.drag(s.sx, s.sy, Math.min(1, len / s.radius) * STROKE_MAX, 0);
-          }
-          redraw();
+          // The loop eases the shown drag towards this target.
+          s.tx = nx - s.sx;
+          s.ty = ny - s.sy;
           return;
         }
         const step = s.radius * SPACING;
@@ -143,8 +233,7 @@ export function useLiquifyBrush(
               s.used += m;
               liq.dab(px, py, ux * m, uy * m);
             }
-          }
-          else if (tool === 'restore') liq.dab(px, py, RESTORE_AMOUNT, 0);
+          } else if (tool === 'restore') liq.dab(px, py, RESTORE_AMOUNT, 0);
           else sizeDab(px, py, MOVE_AMOUNT);
           s.x = px;
           s.y = py;
@@ -156,13 +245,16 @@ export function useLiquifyBrush(
       end() {
         if (!s.active) return;
         s.active = false;
+        if (s.classic) {
+          s.finishing = true; // keep gliding to the target, then commit
+          return;
+        }
         cancelAnimationFrame(s.raf);
-        const stroke = liq.end();
-        if (stroke) onStrokeRef.current(stroke);
-        redraw();
+        commit();
       },
       cancel() {
         s.active = false;
+        s.finishing = false;
         cancelAnimationFrame(s.raf);
         liq.cancel();
         redraw();

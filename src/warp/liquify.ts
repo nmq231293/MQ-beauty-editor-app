@@ -30,6 +30,8 @@ export interface LiquifyStroke {
 /** Grid cells per L unit (1024 = ~2.5 working px per cell at 2560 px). */
 export const LIQUIFY_GRID = 1024;
 const SNAPSHOT_EVERY = 20;
+/** Push strokes are smoothed when they end ("settle"): Gaussian sigma as a fraction of the radius. */
+const SETTLE_SIGMA = 0.3;
 const MAX_SNAPSHOTS = 4;
 
 /** Brush falloff: smooth, 1 at the centre, 0 with zero slope at the rim. */
@@ -46,7 +48,9 @@ export class LiquifyLayer {
   private base: Float32Array | null = null;
   private applied: readonly LiquifyStroke[] = [];
   private snapshots = new Map<number, { last: LiquifyStroke; data: Float32Array }>();
-  private live: { tool: StrokeKind; radius: number; dabs: number[] } | null = null;
+  private live: { tool: StrokeKind; radius: number; dabs: number[]; box: Box | null } | null = null;
+  /** Settle animation after a push stroke: field region goes from `from` to `to`. */
+  private anim: { box: Box; from: Float32Array; to: Float32Array } | null = null;
   private tmp: [number, number] = [0, 0];
   /** Time spent in dabs (ms), for the debug overlay. */
   dabTimes: number[] = [];
@@ -68,10 +72,11 @@ export class LiquifyLayer {
 
   begin(tool: StrokeKind, radius: number): void {
     this.cancel();
+    this.finishSettle();
     radius = Math.fround(radius);
     this.base ??= new Float32Array(this.field.data.length);
     this.base.set(this.field.data);
-    this.live = { tool, radius, dabs: [] };
+    this.live = { tool, radius, dabs: [], box: null };
   }
 
   /** Apply one dab of the live stroke and record it. */
@@ -85,6 +90,7 @@ export class LiquifyLayer {
     a = Math.fround(a);
     b = Math.fround(b);
     s.dabs.push(x, y, a, b);
+    s.box = union(s.box, this.box(s.radius, x, y));
     this.apply(s.tool, s.radius, x, y, a, b);
     const ms = performance.now() - t0;
     this.dabTimes.push(ms);
@@ -96,7 +102,7 @@ export class LiquifyLayer {
    * (amount, 0). Each call replaces the previous one: restore that circle from the
    * stroke's start state, then apply the new effect.
    */
-  drag(x0: number, y0: number, vx: number, vy: number): void {
+  drag(x0: number, y0: number, vx: number, vy: number, radius?: number): void {
     const s = this.live;
     if (!s || !s.tool.startsWith('classic-') || !this.base) return;
     const t0 = performance.now();
@@ -104,7 +110,10 @@ export class LiquifyLayer {
     y0 = Math.fround(y0);
     vx = Math.fround(vx);
     vy = Math.fround(vy);
-    const box = this.box(s.radius, x0, y0);
+    if (radius !== undefined) s.radius = Math.fround(radius);
+    // Restore what the previous move touched (its radius may have been larger).
+    const box = union(s.box, this.box(s.radius, x0, y0));
+    s.box = this.box(s.radius, x0, y0);
     if (box) {
       const [bx0, by0, bx1, by1] = box;
       const fw = this.field.fw;
@@ -131,9 +140,39 @@ export class LiquifyLayer {
       return null;
     }
     const stroke: LiquifyStroke = { tool: s.tool, radius: s.radius, dabs: new Float32Array(s.dabs) };
+    if (isPush(stroke.tool) && s.box && this.base) {
+      // Keep the unsmoothed result on screen and animate to the settled one.
+      const box = this.settleBox(s.box, stroke.radius);
+      const from = this.readBox(box);
+      this.settle(box, stroke.radius, this.base);
+      this.anim = { box, from, to: this.readBox(box) };
+      this.writeBox(box, from, this.field.data);
+    }
     this.applied = [...this.applied, stroke];
     this.maybeSnapshot();
     return stroke;
+  }
+
+  /** Settle animation frame, t in [0, 1] (eased by the caller). Returns false when there is none. */
+  settleFrame(t: number): boolean {
+    const a = this.anim;
+    if (!a) return false;
+    if (t >= 1) {
+      this.finishSettle();
+      return true;
+    }
+    const mix = new Float32Array(a.from.length);
+    for (let i = 0; i < mix.length; i++) mix[i] = a.from[i] + (a.to[i] - a.from[i]) * t;
+    this.writeBox(a.box, mix, this.field.data);
+    return true;
+  }
+
+  /** Jump to the end of a settle animation (new stroke, undo, export). */
+  finishSettle(): void {
+    const a = this.anim;
+    if (!a) return;
+    this.anim = null;
+    this.writeBox(a.box, a.to, this.field.data);
   }
 
   /** Drop the live stroke (second finger came down): restore the field. */
@@ -164,6 +203,7 @@ export class LiquifyLayer {
       this.applied = target;
       return false;
     }
+    this.finishSettle();
     if (k < cur.length) {
       // Roll back to the best snapshot at or below k, else to zero.
       let start = 0;
@@ -176,7 +216,16 @@ export class LiquifyLayer {
     for (let i = k; i < target.length; i++) {
       const s = target[i];
       const d = s.dabs;
-      for (let j = 0; j < d.length; j += 4) this.apply(s.tool, s.radius, d[j], d[j + 1], d[j + 2], d[j + 3]);
+      let box: Box | null = null;
+      if (isPush(s.tool)) {
+        this.base ??= new Float32Array(this.field.data.length);
+        this.base.set(this.field.data);
+      }
+      for (let j = 0; j < d.length; j += 4) {
+        box = union(box, this.box(s.radius, d[j], d[j + 1]));
+        this.apply(s.tool, s.radius, d[j], d[j + 1], d[j + 2], d[j + 3]);
+      }
+      if (isPush(s.tool) && box) this.settle(this.settleBox(box, s.radius), s.radius, this.base!);
       this.applied = target.slice(0, i + 1);
       this.maybeSnapshot();
     }
@@ -188,14 +237,76 @@ export class LiquifyLayer {
   private maybeSnapshot(): void {
     const c = this.applied.length;
     if (c === 0 || c % SNAPSHOT_EVERY !== 0 || this.snapshots.has(c)) return;
-    this.snapshots.set(c, { last: this.applied[c - 1], data: this.field.data.slice() });
+    // `prev` always holds the final field (the field itself may be mid-settle animation).
+    this.snapshots.set(c, { last: this.applied[c - 1], data: this.prev.slice() });
     if (this.snapshots.size > MAX_SNAPSHOTS) this.snapshots.delete(Math.min(...this.snapshots.keys()));
+  }
+
+  // ---- settle (smoothing of a push stroke's change) ----
+
+  /** Stroke rectangle grown by the smoothing reach (3 sigma). */
+  private settleBox(b: Box, radius: number): Box {
+    const { n, fw, fh } = this.field;
+    const m = Math.ceil(3 * SETTLE_SIGMA * radius * n);
+    return [Math.max(0, b[0] - m), Math.max(0, b[1] - m), Math.min(fw - 1, b[2] + m), Math.min(fh - 1, b[3] + m)];
+  }
+
+  /**
+   * Blur what the stroke changed (field − base) inside `b` and put it back, so kinks
+   * in the new shape relax. Three box blurs ≈ Gaussian; outside `b` the change is 0.
+   */
+  private settle(b: Box, radius: number, base: Float32Array): void {
+    const f = this.field;
+    const { fw } = f;
+    const w = b[2] - b[0] + 1;
+    const h = b[3] - b[1] + 1;
+    const sigma = SETTLE_SIGMA * radius * f.n;
+    const r = Math.max(1, Math.round((Math.sqrt(4 * sigma * sigma + 1) - 1) / 2));
+    const dx = new Float32Array(w * h);
+    const dy = new Float32Array(w * h);
+    for (let j = 0; j < h; j++) {
+      for (let i = 0, o = ((b[1] + j) * fw + b[0]) * 2; i < w; i++, o += 2) {
+        dx[j * w + i] = f.data[o] - base[o];
+        dy[j * w + i] = f.data[o + 1] - base[o + 1];
+      }
+    }
+    for (const d of [dx, dy]) for (let p = 0; p < 3; p++) boxBlur(d, w, h, r);
+    for (let j = 0; j < h; j++) {
+      for (let i = 0, o = ((b[1] + j) * fw + b[0]) * 2; i < w; i++, o += 2) {
+        f.data[o] = base[o] + dx[j * w + i];
+        f.data[o + 1] = base[o + 1] + dy[j * w + i];
+      }
+    }
+    this.copyToPrev(b);
+    f.markDirty(b[0], b[1], b[2], b[3]);
+  }
+
+  private readBox(b: Box): Float32Array {
+    const { fw } = this.field;
+    const w = (b[2] - b[0] + 1) * 2;
+    const out = new Float32Array(w * (b[3] - b[1] + 1));
+    for (let j = b[1], k = 0; j <= b[3]; j++, k += w) out.set(this.field.data.subarray((j * fw + b[0]) * 2, (j * fw + b[0]) * 2 + w), k);
+    return out;
+  }
+
+  /** Write a region into `dst` (the field) and mark it for upload; `prev` is not touched. */
+  private writeBox(b: Box, src: Float32Array, dst: Float32Array): void {
+    const { fw } = this.field;
+    const w = (b[2] - b[0] + 1) * 2;
+    for (let j = b[1], k = 0; j <= b[3]; j++, k += w) dst.set(src.subarray(k, k + w), (j * fw + b[0]) * 2);
+    this.field.markDirty(b[0], b[1], b[2], b[3]);
+  }
+
+  private copyToPrev(b: Box): void {
+    const { fw } = this.field;
+    const len = (b[2] - b[0] + 1) * 2;
+    for (let j = b[1], o = (b[1] * fw + b[0]) * 2; j <= b[3]; j++, o += fw * 2) this.prev.set(this.field.data.subarray(o, o + len), o);
   }
 
   // ---- dab maths ----
 
   /** Vertex rectangle covered by a circle, or null if it misses the field. */
-  private box(R: number, cx: number, cy: number): [number, number, number, number] | null {
+  private box(R: number, cx: number, cy: number): Box | null {
     const { n, fw, fh } = this.field;
     const x0 = Math.max(0, Math.floor((cx - R) * n));
     const x1 = Math.min(fw - 1, Math.ceil((cx + R) * n));
@@ -255,5 +366,43 @@ export class LiquifyLayer {
     const len = (x1 - x0 + 1) * 2;
     for (let j = y0, o = row0; j <= y1; j++, o += fw * 2) prev.set(cur.subarray(o, o + len), o);
     f.markDirty(x0, y0, x1, y1);
+  }
+}
+
+type Box = [number, number, number, number];
+
+function isPush(kind: StrokeKind): boolean {
+  return kind === 'push' || kind === 'classic-push';
+}
+
+function union(a: Box | null, b: Box | null): Box | null {
+  if (!a) return b;
+  if (!b) return a;
+  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+}
+
+/** In-place box blur of radius r along rows then columns (zero outside). */
+function boxBlur(d: Float32Array, w: number, h: number, r: number): void {
+  const k = 1 / (2 * r + 1);
+  const line = new Float32Array(Math.max(w, h));
+  for (let j = 0; j < h; j++) {
+    let acc = 0;
+    for (let i = 0; i < Math.min(r, w); i++) acc += d[j * w + i];
+    for (let i = 0; i < w; i++) {
+      if (i + r < w) acc += d[j * w + i + r];
+      line[i] = acc * k;
+      if (i - r >= 0) acc -= d[j * w + i - r];
+    }
+    d.set(line.subarray(0, w), j * w);
+  }
+  for (let i = 0; i < w; i++) {
+    let acc = 0;
+    for (let j = 0; j < Math.min(r, h); j++) acc += d[j * w + i];
+    for (let j = 0; j < h; j++) {
+      if (j + r < h) acc += d[(j + r) * w + i];
+      line[j] = acc * k;
+      if (j - r >= 0) acc -= d[(j - r) * w + i];
+    }
+    for (let j = 0; j < h; j++) d[j * w + i] = line[j];
   }
 }
