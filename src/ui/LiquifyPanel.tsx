@@ -68,12 +68,12 @@ export function LiquifyPanel({ edit, settings, onSettings, onSizePreview, onPrev
       )}
       <Slider
         label={t('liquify.size')}
-        value={settings.size}
+        value={settings.sizes[settings.tool]}
         min={1}
         max={100}
         onChange={(v) => {
           onSizePreview(true);
-          set({ size: v });
+          set({ sizes: { ...settings.sizes, [settings.tool]: v } });
         }}
         onCommit={() => onSizePreview(false)}
       />

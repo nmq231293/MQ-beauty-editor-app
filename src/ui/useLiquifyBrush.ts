@@ -8,11 +8,14 @@ export interface BrushSettings {
   tool: LiquifyTool;
   /** Standard (builds up along the path) or Classic (one effect at the start point, set by the drag). */
   style: BrushStyle;
-  size: number; // 1..100
+  /** Size per tool, 1..100; every tool starts at 50 when the editor opens (not saved). */
+  sizes: Record<LiquifyTool, number>;
 }
 
-/** Brush radius on screen (CSS px): 8..42, 25 at the middle (like Meitu's), independent of zoom. */
-export const ringRadiusCss = (size: number) => 8 + size * 0.34;
+/** Brush radius on screen (CSS px): 7..35, 21 at the middle (matches Meitu's scale), independent of zoom. */
+export const ringRadiusCss = (size: number) => 7 + size * 0.28;
+
+export const DEFAULT_SIZE = 50;
 
 /** Dab spacing as a fraction of the radius. */
 const SPACING = 0.2;
@@ -85,11 +88,18 @@ export function useLiquifyBrush(
     const liq = engine.liquify;
     const s = state.current;
 
+    // One preview refresh and one draw per animation frame, however many moves arrive.
+    let queued = false;
     const redraw = () => {
-      liq.refresh();
-      const d = display();
-      d?.setLayers(engine.layers());
-      d?.requestFrame();
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        liq.refresh();
+        const d = display();
+        d?.setLayers(engine.layers());
+        d?.drawNow();
+      });
     };
 
     /** Enlarge/Shrink dab within what is left of the stroke's budget. */
@@ -160,11 +170,12 @@ export function useLiquifyBrush(
     };
 
     return {
-      ringRadius: () => ringRadiusCss(settingsRef.current.size),
+      ringRadius: () => ringRadiusCss(settingsRef.current.sizes[settingsRef.current.tool]),
       anchor: () => (s.active && s.classic ? { x: s.sx * lWork, y: s.sy * lWork } : null),
       start(x, y, view) {
         finishClassic();
-        const { tool, style, size } = settingsRef.current;
+        const { tool, style, sizes } = settingsRef.current;
+        const size = sizes[tool];
         // Screen-size brush -> L units at the current zoom, at least 3 grid cells.
         s.radius = Math.max(3 / LIQUIFY_GRID, ringRadiusCss(size) / view.s / lWork);
         s.x = s.sx = x / lWork;

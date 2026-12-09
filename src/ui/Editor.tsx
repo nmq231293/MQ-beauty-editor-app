@@ -27,7 +27,7 @@ import { ExportPanel } from './ExportPanel';
 import { LiquifyPanel } from './LiquifyPanel';
 import { Viewport, type ViewportHandle } from './Viewport';
 import { useDisplay } from './useDisplay';
-import { ringRadiusCss, useLiquifyBrush, type BrushSettings } from './useLiquifyBrush';
+import { DEFAULT_SIZE, ringRadiusCss, useLiquifyBrush, type BrushSettings } from './useLiquifyBrush';
 
 type Tab = 'adjust' | 'face' | 'body' | 'hair' | 'export';
 const TABS: { id: Tab; label: MessageKey; icon: LucideIcon; soon?: MessageKey }[] = [
@@ -40,10 +40,13 @@ const TABS: { id: Tab; label: MessageKey; icon: LucideIcon; soon?: MessageKey }[
 
 const BRUSH_KEY = 'be.brush2'; // v2: Classic became the default (v0.5.5)
 
+/** Tool and style are remembered; sizes start at the middle each time the editor opens. */
 function loadBrush(): BrushSettings {
-  const d: BrushSettings = { tool: 'push', style: 'classic', size: 40 };
+  const s = DEFAULT_SIZE;
+  const d: BrushSettings = { tool: 'push', style: 'classic', sizes: { push: s, bloat: s, pinch: s, restore: s } };
   try {
-    return { ...d, ...JSON.parse(localStorage.getItem(BRUSH_KEY) ?? '{}') };
+    const saved = JSON.parse(localStorage.getItem(BRUSH_KEY) ?? '{}');
+    return { ...d, tool: saved.tool ?? d.tool, style: saved.style ?? d.style };
   } catch {
     return d;
   }
@@ -114,7 +117,7 @@ export function Editor({ photo, onClose }: Props) {
   const setBrushSettings = (b: BrushSettings) => {
     setBrush(b);
     try {
-      localStorage.setItem(BRUSH_KEY, JSON.stringify(b));
+      localStorage.setItem(BRUSH_KEY, JSON.stringify({ tool: b.tool, style: b.style }));
     } catch {
       /* private mode */
     }
@@ -205,7 +208,7 @@ export function Editor({ photo, onClose }: Props) {
           brush={brushMode ? brushHandlers : null}
         />
         {sizePreview && brushMode && (
-          <div className="brush-ring preview" style={{ width: 2 * ringRadiusCss(brush.size), height: 2 * ringRadiusCss(brush.size) }} />
+          <div className="brush-ring preview" style={{ width: 2 * ringRadiusCss(brush.sizes[brush.tool]), height: 2 * ringRadiusCss(brush.sizes[brush.tool]) }} />
         )}
         {comparing && <span className="badge">{t('editor.original')}</span>}
         {debug && stats && (

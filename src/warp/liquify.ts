@@ -57,7 +57,17 @@ export class LiquifyLayer {
    * box: area of the stroke's current dabs (what the final settle covers, as in a replay);
    * all/maxR: everything touched while drawing (Classic moves its circle); stale: preview out of date.
    */
-  private live: { tool: StrokeKind; radius: number; dabs: number[]; box: Box | null; all: Box | null; maxR: number; stale: boolean } | null = null;
+  private live: {
+    tool: StrokeKind;
+    radius: number;
+    dabs: number[];
+    box: Box | null;
+    all: Box | null;
+    maxR: number;
+    stale: boolean;
+    /** Standard push: dab area not yet in the preview. */
+    fresh: Box | null;
+  } | null = null;
   private tmp: [number, number] = [0, 0];
   /** Time spent in dabs (ms), for the debug overlay. */
   dabTimes: number[] = [];
@@ -86,7 +96,7 @@ export class LiquifyLayer {
       this.raw ??= new Float32Array(this.field.data.length);
       this.raw.set(this.field.data);
     }
-    this.live = { tool, radius, dabs: [], box: null, all: null, maxR: radius, stale: false };
+    this.live = { tool, radius, dabs: [], box: null, all: null, maxR: radius, stale: false, fresh: null };
   }
 
   /** Apply one dab of the live stroke and record it. */
@@ -103,6 +113,7 @@ export class LiquifyLayer {
     const box = this.box(s.radius, x, y);
     s.box = union(s.box, box);
     s.all = union(s.all, box);
+    s.fresh = union(s.fresh, box);
     s.stale = true;
     this.apply(s.tool, s.radius, x, y, a, b, this.target(s.tool));
     const ms = performance.now() - t0;
@@ -160,7 +171,7 @@ export class LiquifyLayer {
     if (isPush(stroke.tool)) {
       // Final shape = the last preview (same raw, same radius); make `prev` follow it.
       this.refreshLive(s);
-      if (s.all) this.copyToPrev(this.settleBox(s.all, s.maxR));
+      if (s.all) this.copyToPrev(this.grow(this.settleBox(s.all, s.maxR), 2));
     }
     this.applied = [...this.applied, stroke];
     this.maybeSnapshot();
@@ -170,7 +181,20 @@ export class LiquifyLayer {
   /** Update the shown field from the raw push stroke (call once per frame). */
   refresh(): void {
     const s = this.live;
-    if (s && s.stale && isPush(s.tool)) this.refreshLive(s);
+    if (!s || !s.stale || !isPush(s.tool) || !this.raw || !this.base) return;
+    if (s.tool === 'classic-push' || !s.fresh) return this.refreshLive(s);
+    // Standard push: the blur is linear, so new dabs only change the settled field within
+    // their area grown by the blur reach. Re-blur just that (input taken from a wider band).
+    s.stale = false;
+    const reach = Math.ceil(3 * SETTLE_SIGMA * s.radius * this.field.n) + 2;
+    const inner = this.grow(this.settleBox(s.fresh, s.radius), 2);
+    s.fresh = null;
+    this.settle(this.grow(inner, reach), s.radius, this.base, this.raw, inner);
+  }
+
+  private grow(b: Box, m: number): Box {
+    const { fw, fh } = this.field;
+    return [Math.max(0, b[0] - m), Math.max(0, b[1] - m), Math.min(fw - 1, b[2] + m), Math.min(fh - 1, b[3] + m)];
   }
 
   private refreshLive(s: NonNullable<LiquifyLayer['live']>): void {
@@ -178,7 +202,7 @@ export class LiquifyLayer {
     s.stale = false;
     if (!s.all || !s.box) return;
     // Drop the previous preview, then settle exactly as a replay will (same box, same radius).
-    const area = this.settleBox(s.all, s.maxR);
+    const area = this.grow(this.settleBox(s.all, s.maxR), 2); // +2: the incremental preview's margin
     this.writeRegion(area, this.raw, this.field.data);
     this.field.markDirty(area[0], area[1], area[2], area[3]);
     this.settle(this.settleBox(s.box, s.radius), s.radius, this.base);
@@ -267,7 +291,11 @@ export class LiquifyLayer {
    * Blur what the stroke changed (field − base) inside `b` and put it back, so kinks
    * in the new shape relax. Three box blurs ≈ Gaussian; outside `b` the change is 0.
    */
-  private settle(b: Box, radius: number, base: Float32Array): void {
+  /**
+   * `src` (default: the field) holds the unsettled values over `b`; the settled result is
+   * written to the field over `out` (default `b`; must lie inside `b`).
+   */
+  private settle(b: Box, radius: number, base: Float32Array, src: Float32Array = this.field.data, out: Box = b): void {
     const f = this.field;
     const { fw } = f;
     const w = b[2] - b[0] + 1;
@@ -278,18 +306,18 @@ export class LiquifyLayer {
     const dy = new Float32Array(w * h);
     for (let j = 0; j < h; j++) {
       for (let i = 0, o = ((b[1] + j) * fw + b[0]) * 2; i < w; i++, o += 2) {
-        dx[j * w + i] = f.data[o] - base[o];
-        dy[j * w + i] = f.data[o + 1] - base[o + 1];
+        dx[j * w + i] = src[o] - base[o];
+        dy[j * w + i] = src[o + 1] - base[o + 1];
       }
     }
     for (const d of [dx, dy]) for (let p = 0; p < 3; p++) boxBlur(d, w, h, r);
-    for (let j = 0; j < h; j++) {
-      for (let i = 0, o = ((b[1] + j) * fw + b[0]) * 2; i < w; i++, o += 2) {
+    for (let j = out[1] - b[1]; j <= out[3] - b[1]; j++) {
+      for (let i = out[0] - b[0], o = ((b[1] + j) * fw + out[0]) * 2; i <= out[2] - b[0]; i++, o += 2) {
         f.data[o] = base[o] + dx[j * w + i];
         f.data[o + 1] = base[o + 1] + dy[j * w + i];
       }
     }
-    f.markDirty(b[0], b[1], b[2], b[3]);
+    f.markDirty(out[0], out[1], out[2], out[3]);
   }
 
   /** Copy a region of `src` into `dst` (both full-field arrays). */

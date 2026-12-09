@@ -156,6 +156,13 @@ export class Display {
     this.draw();
   }
 
+  /** Draw now (from inside an animation frame), dropping any queued frame. */
+  drawNow(): void {
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.draw();
+  }
+
   requestFrame(): void {
     if (this.raf || this.disposed) return;
     this.raf = requestAnimationFrame(() => {

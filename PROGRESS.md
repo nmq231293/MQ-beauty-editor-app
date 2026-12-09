@@ -110,6 +110,8 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Version 0.5.8 |
 | 2026-12-09 | User test v0.5.8: much better, but (a) our size 25 ≈ Meitu's middle size, so large sizes bend the whole picture; (b) the shape shown while dragging was the unsmoothed one and jumped to the settled one on release ("over-edited, then corrected itself"). v0.5.9: brush radius 8-42 pt (25 pt at the middle); the settle smoothing is applied live: push dabs write into a raw buffer and the screen shows base + blur(raw − base) every frame over the same box and radius a replay uses, so preview, final and replay are bit-identical (harness: 0 difference for Standard and Classic). The 220 ms settle animation is gone; Classic keeps its eased follow and glide |
 | 2026-12-09 | Version 0.5.9 |
+| 2026-12-09 | User test v0.5.9: our size 35-40 ≈ Meitu's 50 → v0.5.10 radius = 7 + 0.28 × size (7-35 pt, 21 pt at 50); every tool starts at size 50 each time the editor opens (sizes per tool, not saved; tool and style still saved). Long Standard push ran at 14-22 fps because the live settle re-blurred the whole stroke every move. Now: one refresh + draw per animation frame (moves are coalesced; drawn in the same frame), and the settle is incremental (the blur is linear, so new dabs only change the settled field within their area + blur reach; that part is re-blurred from a wider input band). Preview vs final differ by ~1e-16 (float sums), final vs replay stay bit-identical. Cloud timing for a 60-dab stroke: worst refresh 10 ms (was growing with stroke length), final settle 24 ms once on lift |
+| 2026-12-09 | Version 0.5.10 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -118,6 +120,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2 | v0.5.10: Meitu brush scale (size 50 = 21 pt), all tools start at 50, faster long Standard pushes |
 | 2026-12-09 | 2 | v0.5.9: brush sizes like Meitu (middle = 25 pt); what you see while dragging is the final shape (no correction on release) |
 | 2026-12-09 | 2 | v0.5.8: Classic Push reach grows with the drag, eased follow and glide, push strokes settle smoothly after release |
 | 2026-12-09 | 2 | v0.5.7: Reset next to undo/redo; gentler, fold-free pushes (Meitu-like); smaller brush range |
@@ -212,6 +215,8 @@ User report with a screen recording: everything works smoothly on both phones, a
 | v0.5.8: long Classic drag started above the shoulder moves the shoulder; shape glides after the finger and settles; no tearing after many pushes; still 30+ fps while dragging | | |
 | v0.5.8: much better; size too big (our 25 ≈ Meitu 50); preview differs from final and "corrects itself" on release | | Seen |
 | v0.5.9: size 50 feels like Meitu's middle; no change in shape when the finger lifts; Standard long strokes stay smooth (fps) | | |
+| v0.5.9: OK, but long Standard push 14-22 fps; our size 35-40 ≈ Meitu 50 | | Seen |
+| v0.5.10: size 50 matches Meitu's 50; every tool starts at 50 after opening a photo; long Standard push ≥ 30 fps | | |
 | v0.5.2: Push → Classic: drag moves the area under the dashed circle smoothly, stops at ~0.9 × circle size, one undo per drag; Standard unchanged; choice remembered | | |
 
 Cloud check of v0.5.2: Classic strokes mixed into the 25-stroke replay test stay bit-identical (live vs replay, undo/redo via snapshots); UI drag shows the dashed start circle, line and finger circle (VI).
