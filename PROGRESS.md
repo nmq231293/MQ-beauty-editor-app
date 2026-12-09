@@ -128,6 +128,11 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | MediaPipe's CPU path aborts on odd image widths (image_frame.cc `1 == ChannelSize()` check, seen on a 608×1237 PNG): analysis and crop sizes are now multiples of 4 |
 | 2026-12-09 | Debug chip "CPU models" in the Hair tab switches the models between GPU and CPU and prepares the photo again, to compare first-run and steady timings on the phone |
 | 2026-12-09 | Version 0.6.1 |
+| 2026-12-09 | Phone test v0.6.1 (14 Pro Max, group photo IMG_5673, now in test-photos/): 3 people found, but Person 1 also took the middle woman's curly locks and the right woman's hair tips. Timings after a fresh app start: GPU first run 39.2 s again (pose 23.9 s, segment 11.8 s), so the warm-up happens on every launch; GPU steady 2.0 s, CPU 2.0 s (load 0.5, pose 0.2, segment 0.2, crops 0.6, refine 0.5) for the group |
+| 2026-12-09 | Cause: the one pose found (left woman) puts her left shoulder at (0.33, 0.59), visibility 1.0, on the middle woman's locks; her shoulder and torso bones were seeds, so person 1 was planted on her neighbours. Same mechanism as the phone hand in IMG_6676 (wrist seed) |
+| 2026-12-09 | Ownership seeds: a person with a face is seeded from the face oval only (body reached through the mask); pose bones seed only people without a face (full body, small face). Colour change for the step cost is measured on a lightly smoothed image (two 3×3 box passes at 512 px) so strand texture does not act as an edge; reach limit 60 head widths (undetected people are handled by the face-skin "other" seeds). Result on IMG_5673: each woman's hair isolated correctly; IMG_6676: the other person's phone hand is no longer claimed |
+| 2026-12-09 | Models run on the CPU by default (GPU delegate warm-up of 24–39 s on every app launch; CPU equally fast afterwards). Debug chip "GPU models" (localStorage be.visionGpu = 1) tries the GPU |
+| 2026-12-09 | Version 0.6.2 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -136,6 +141,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2b | v0.6.2: group photos: each person's hair stays theirs (face-only seeds); models on the CPU by default (no 30 s first run) |
 | 2026-12-09 | 2b | v0.6.1: group photos: people found by face as well as body, each person owns their own hair (geodesic ownership); fix for a crash on odd-sized images; debug CPU/GPU switch |
 | 2026-12-09 | 2b | v0.6.0: person and hair masks (MediaPipe on the phone), refined edges, edge colour decontamination; Hair tab shows the detected hair; third-party connections blocked |
 | 2026-12-09 | 2 | v0.5.10: Meitu brush scale (size 50 = 21 pt), all tools start at 50, faster long Standard pushes |
@@ -188,10 +194,11 @@ Newest first. One line per change, with the phase.
 - No WebGPU → no editor (message shown). Fine for both test phones; older desktop browsers are not supported.
 - Warps near the image border clamp to the edge pixels (stretched edge), like most liquify tools.
 - The tool row scrolls sideways; in Vietnamese at 428 pt the Restore chip is partly and Reset fully off-screen until scrolled.
-- Phase 2b: the pose model can give a person a neighbour's arm. In IMG_6676 it places the main person's right wrist (visibility 0.95) on the other person's phone hand, so that hand and phone count as his. No geometric rule can undo a confident landmark; the mask brush (Phase 5) is the fix.
+- Phase 2b: the pose model can give a person a neighbour's arm (IMG_6676 wrist, IMG_5673 shoulder). Since v0.6.2 people with a face ignore their pose for ownership, which fixed both photos; pose-only people (no face found) can still be affected.
+- Phase 2b: clothing in tight groups is split by colour edges only. In IMG_5673 the middle woman's black overalls go to the right woman (brown hair → black is a softer edge than white shirt → black). Matters for body tools (Phase 4), not hair. A small hair false positive on the overalls also goes to her. Mask brush (Phase 5) for hair; revisit body ownership in Phase 4.
 - Phase 2b: dark hair on a dark background (IMG_6680 top) stays soft at the edge: the guided filter needs colour contrast. Long or curly hair on a busy background is untested in the cloud (no such photo); test on the phones.
 - Phase 2b: at most 4 people get their own channel (largest heads); more people count as background. Faces smaller than the Face Landmarker's short-range detector can see are found only through the pose model.
-- Phase 2b: first GPU run after the models load took 37.5 s on the 14 Pro Max (shader compilation). To check after a full app restart, and against the CPU path (debug chip).
+- Phase 2b: GPU delegate first run 24–39 s after every app launch (shader compilation) → CPU is the default since v0.6.2. CPU first run after a fresh launch still to be measured.
 - Phase 2b timing in the cloud (CPU WASM, 2-core VM): pose 0.5–0.65 s, segmentation 0.6–0.9 s, each crop 0.55–0.75 s, refine 1.0–1.15 s (worker). Phone numbers pending (debug line in the Hair tab).
 - Cloud tests: headless Chrome needs `--enable-unsafe-swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --disable-vulkan-fallback-to-gl-for-testing` for WebGPU canvases to show and read back (other flag sets render black). Frame times there are software rendering and say nothing about the phones.
 
@@ -229,7 +236,7 @@ Turn debug on (tap the version 5 times) to see the timing line in the Hair tab a
 | `[vision]` line: GPU or CPU delegate | | |
 | Long hair, curly hair, hair on a busy background (wife's photos): pink covers the hair, little outside it | | |
 | Edges view: no light or dark rim around hair and shoulders | | |
-| Group photo: one chip per person; tapping a chip moves the pink to that person's hair | | v0.6.0 fail: 1 person found; v0.6.1 to test |
+| Group photo: one chip per person; tapping a chip moves the pink to that person's hair | | v0.6.0 fail: 1 person found; v0.6.1: 3 people but hair mixed; v0.6.2 to test |
 | Brushes, HDR and export still work as before | | |
 
 ### Phase 2 session 1 – cloud workspace (headless Chrome, SwiftShader WebGPU), v0.5.0, 2026-12-09

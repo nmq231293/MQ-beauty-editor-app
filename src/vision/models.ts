@@ -146,7 +146,7 @@ async function load(onProgress: LoadProgress): Promise<VisionModels> {
   };
 
   try {
-    if (cpuOnly || forceCpu()) return await create('CPU');
+    if (cpuOnly || !gpuPreferred()) return await create('CPU');
     try {
       return await create('GPU');
     } catch (err) {
@@ -200,10 +200,14 @@ function mime(url: string): string {
   return url.endsWith('.wasm') ? 'application/wasm' : url.endsWith('.js') ? 'text/javascript' : 'application/octet-stream';
 }
 
-/** Test hook: localStorage be.visionCpu = 1 runs the models on the CPU. */
-export function forceCpu(): boolean {
+/**
+ * CPU by default: on iPhone the GPU delegate's first run after every app launch took
+ * 24-39 s (shader compilation), while the CPU path needs ~2 s for a group of 3.
+ * Debug: localStorage be.visionGpu = 1 tries the GPU (CPU if it fails).
+ */
+export function gpuPreferred(): boolean {
   try {
-    return localStorage.getItem('be.visionCpu') === '1';
+    return localStorage.getItem('be.visionGpu') === '1';
   } catch {
     return false;
   }

@@ -325,7 +325,8 @@ export interface PersonSeed {
 
 /**
  * Per-person ownership by geodesic distance (multi-source Dijkstra on an 8-connected
- * grid). Seeds: each person's face oval (shrunk) and visible pose bones. A step costs
+ * grid). Seeds: each person's face oval (shrunk); pose bones only for people without a
+ * face (in tight groups a pose's shoulders and arms land on the neighbours). A step costs
  * its length x (1 + beta x colour change) x (1 + gamma x (1 - alpha)) and pixels with
  * no person mask cannot be crossed, so a region belongs to the person it is connected
  * to with the fewest colour edges in between: a strand of hair to the head it grows
@@ -343,9 +344,18 @@ export function ownershipGeodesic(I: Guide, alpha: Float32Array, faceSkin: Float
     for (let i = 0; i < n; i++) out[i * 4] = 255;
     return out;
   }
-  const r = downsample(I.r, I.w, I.h, ow, oh);
-  const g = downsample(I.g, I.w, I.h, ow, oh);
-  const b = downsample(I.b, I.w, I.h, ow, oh);
+  // Colour change is measured on a lightly smoothed image: strand texture is not an edge.
+  const smooth = (c: Float32Array) => {
+    const d = downsample(c, I.w, I.h, ow, oh);
+    const o = new Float32Array(n);
+    const t = new Float32Array(n);
+    boxMean(d, ow, oh, 1, o, t);
+    boxMean(o, ow, oh, 1, d, t);
+    return d;
+  };
+  const r = smooth(I.r);
+  const g = smooth(I.g);
+  const b = smooth(I.b);
   const a = downsample(alpha, I.w, I.h, ow, oh);
   const L = Math.max(ow, oh);
 
@@ -376,13 +386,13 @@ export function ownershipGeodesic(I: Guide, alpha: Float32Array, faceSkin: Float
       for (let j = 0; j < p.oval.length; j += 2) pts.push([cx + (p.oval[j] * ow - cx) * 0.6, cy + (p.oval[j + 1] * oh - cy) * 0.6]);
       fillPolygon(pts, ow, oh, (i) => seed(i, k));
     }
-    const lm = p.pose;
+    const lm = p.oval ? null : p.pose;
     if (lm) {
       const P = (j: number) => [lm[j * 3] * ow, lm[j * 3 + 1] * oh] as const;
       const vis = (j: number) => lm[j * 3 + 2] > 0.5;
       const rad = Math.max(1, 0.06 * headPx);
       for (const [i0, i1] of BONES) if (vis(i0) && vis(i1)) thickLine(P(i0), P(i1), rad, ow, oh, (i) => seed(i, k));
-      if (!p.oval && vis(0)) thickLine(P(0), P(0), Math.max(1, 0.3 * headPx), ow, oh, (i) => seed(i, k));
+      if (vis(0)) thickLine(P(0), P(0), Math.max(1, 0.3 * headPx), ow, oh, (i) => seed(i, k));
     }
   });
 
@@ -444,7 +454,7 @@ export function ownershipGeodesic(I: Guide, alpha: Float32Array, faceSkin: Float
   }
 
   // One-hot shares, softened over ~2 px, limited to a generous geodesic reach.
-  const reach = persons.slice(0, 4).map((p) => 25 * Math.max(4, p.head * L));
+  const reach = persons.slice(0, 4).map((p) => 60 * Math.max(4, p.head * L));
   const tmp = new Float32Array(n);
   const ch = new Float32Array(n);
   const tmp2 = new Float32Array(n);
