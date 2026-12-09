@@ -21,8 +21,8 @@ const SPACING = 0.2;
 const MOVE_AMOUNT: Record<LiquifyTool, number> = { push: 1, bloat: 0.08, pinch: 0.08, restore: 0.25 };
 /** Amount per second when the finger is held still. */
 const HOLD_RATE: Record<LiquifyTool, number> = { push: 0, bloat: 1.2, pinch: 1.2, restore: 3 };
-/** Classic amount when the finger is one radius from the start (Enlarge 2x, Shrink 1/1.5x, full Restore). */
-const CLASSIC_FULL: Record<LiquifyTool, number> = { push: 0, bloat: 0.5, pinch: 0.5, restore: 1 };
+/** Classic amount when the finger is one radius from the start (Enlarge 2x, Shrink 1/1.5x). */
+const CLASSIC_FULL: Record<LiquifyTool, number> = { push: 0, bloat: 0.5, pinch: 0.5, restore: 0 };
 
 /** Liquify brush: turns finger movement into dabs on the live field; one stroke = one undo step. */
 export function useLiquifyBrush(
@@ -71,7 +71,7 @@ export function useLiquifyBrush(
         s.y = s.sy = y / lWork;
         s.active = true;
         s.tool = tool;
-        s.classic = style === 'classic';
+        s.classic = style === 'classic' && tool !== 'restore'; // Restore is always painted
         if (s.classic) {
           liq.begin(`classic-${tool}`, s.radius);
           redraw();

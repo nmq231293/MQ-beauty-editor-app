@@ -150,7 +150,6 @@
   "liquify.pinch": "Shrink",
   "liquify.restore": "Restore",
   "liquify.reset": "Reset",
-  "liquify.resetHint": "Remove all reshape strokes",
   "liquify.size": "Size",
   "liquify.strength": "Strength",
   "liquify.hint": "Reshape by hand: draw on the photo with one finger. Two fingers zoom and move. Automatic body tools come later.",
@@ -161,5 +160,6 @@
   "liquify.style.classic": "Classic",
   "liquify.testTitle": "Stacking test (debug): stand-ins for the face and body layers",
   "liquify.testBulge": "Test bulge (face layer)",
-  "liquify.testSqueeze": "Test squeeze (body layer)"
+  "liquify.testSqueeze": "Test squeeze (body layer)",
+  "common.reset": "Reset"
 }

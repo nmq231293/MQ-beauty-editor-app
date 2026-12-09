@@ -1,6 +1,8 @@
 // In-app console for iPhone testing without a Mac.
 // ?debug=1 turns it on and remembers it (so it also works in the home-screen app);
 // ?debug=0 turns it off.
+import { viewportInfo } from '../pwa/viewportFix';
+
 const KEY = 'be.debug';
 
 export function isDebugEnabled(): boolean {
@@ -29,4 +31,5 @@ export async function initDebug(): Promise<void> {
   const { default: eruda } = await import('eruda');
   eruda.init();
   console.info(`[debug] Beauty Editor ${__APP_VERSION__} (${__BUILD_SHA__}, ${__BUILD_TIME__})`);
+  console.info(`[viewport] ${viewportInfo}`);
 }

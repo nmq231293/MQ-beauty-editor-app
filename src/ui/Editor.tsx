@@ -40,10 +40,10 @@ const TABS: { id: Tab; label: MessageKey; icon: LucideIcon; soon?: MessageKey }[
   { id: 'export', label: 'tabs.export', icon: Download },
 ];
 
-const BRUSH_KEY = 'be.brush';
+const BRUSH_KEY = 'be.brush2'; // v2: Classic became the default (v0.5.5)
 
 function loadBrush(): BrushSettings {
-  const d: BrushSettings = { tool: 'push', style: 'standard', size: 40, strength: 50 };
+  const d: BrushSettings = { tool: 'push', style: 'classic', size: 40, strength: 50 };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(BRUSH_KEY) ?? '{}') };
   } catch {

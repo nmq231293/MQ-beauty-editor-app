@@ -6,6 +6,9 @@
 //   --app-gap how much the browser's viewport falls short (moves fixed bottom items)
 // If a later iOS fixes the bug, innerHeight equals the screen height and both are no-ops.
 
+/** One-line summary for the debug console (eruda starts after this runs). */
+export let viewportInfo = 'browser tab: no viewport fix';
+
 function isStandalone(): boolean {
   return (navigator as Navigator & { standalone?: boolean }).standalone === true || matchMedia('(display-mode: standalone)').matches;
 }
@@ -17,6 +20,7 @@ function update(): void {
   const root = document.documentElement.style;
   root.setProperty('--app-h', `${h}px`);
   root.setProperty('--app-gap', `${h - innerHeight}px`);
+  viewportInfo = `standalone: screen ${screen.width}x${screen.height}, innerHeight ${innerHeight}, app height ${h}px (gap ${h - innerHeight}px)`;
 }
 
 export function initViewportFix(): void {
@@ -24,5 +28,4 @@ export function initViewportFix(): void {
   update();
   addEventListener('resize', update);
   addEventListener('orientationchange', () => setTimeout(update, 300));
-  console.info(`[viewport] standalone: screen ${screen.width}x${screen.height}, innerHeight ${innerHeight}`);
 }

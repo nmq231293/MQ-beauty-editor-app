@@ -5,8 +5,8 @@
 // Every tool has two styles. Standard: dabs along the finger's path, the effect builds
 // up. Classic: one effect per stroke, centred where the finger came down and re-applied
 // from the stroke's start state on every move. Classic Push drags that circle by the
-// whole start->finger vector; Classic Enlarge/Shrink/Restore take their amount from
-// how far the finger has moved from the start.
+// whole start->finger vector; Classic Enlarge/Shrink take their amount from how far the
+// finger has moved from the start. Restore is offered as Standard only (UI choice).
 // Strokes are stored as data (their dabs), so the field can be rebuilt exactly for
 // undo/redo; a snapshot of the field is kept every SNAPSHOT_EVERY strokes.
 import { WarpField, sampleInto } from './field';

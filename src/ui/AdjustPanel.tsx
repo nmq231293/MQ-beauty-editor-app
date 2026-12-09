@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Contrast, Droplet, RotateCcw, Sun, Thermometer, type LucideIcon } from 'lucide-react';
+import { Contrast, Droplet, Sun, Thermometer, type LucideIcon } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { ADJUST_KEYS, NEUTRAL_EDIT, withAdjust, type AdjustKey, type EditState } from '../editor/editState';
 import { Slider } from './Slider';
+import { ToolRow } from './ToolRow';
 
 interface Props {
   edit: EditState;
@@ -25,7 +26,7 @@ export function AdjustPanel({ edit, onPreview, onCommit }: Props) {
 
   return (
     <div className="panel tight">
-      <div className="tool-row" role="tablist">
+      <ToolRow resetLabel={t('adjust.reset')} resetDisabled={!changed} onReset={() => onCommit({ ...edit, adjust: NEUTRAL_EDIT.adjust })}>
         {ADJUST_KEYS.map((key) => {
           const Icon = ICONS[key];
           return (
@@ -42,16 +43,7 @@ export function AdjustPanel({ edit, onPreview, onCommit }: Props) {
             </button>
           );
         })}
-        <button
-          className="chip"
-          disabled={!changed}
-          onClick={() => onCommit({ ...edit, adjust: NEUTRAL_EDIT.adjust })}
-          aria-label={t('adjust.reset')}
-        >
-          <RotateCcw size={16} />
-          {t('adjust.reset')}
-        </button>
-      </div>
+      </ToolRow>
       <Slider
         label={t(`adjust.${active}` as MessageKey)}
         value={edit.adjust[active]}

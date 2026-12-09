@@ -150,7 +150,6 @@
   "liquify.pinch": "Thu nhỏ",
   "liquify.restore": "Khôi phục",
   "liquify.reset": "Đặt lại",
-  "liquify.resetHint": "Xoá mọi nét chỉnh hình",
   "liquify.size": "Cỡ cọ",
   "liquify.strength": "Độ mạnh",
   "liquify.hint": "Chỉnh hình bằng tay: vẽ lên ảnh bằng một ngón. Hai ngón để phóng to và di chuyển. Công cụ cơ thể tự động sẽ có sau.",
@@ -161,5 +160,6 @@
   "liquify.style.classic": "Cổ điển",
   "liquify.testTitle": "Thử xếp lớp (debug): lớp thay thế cho khuôn mặt và cơ thể",
   "liquify.testBulge": "Thử phồng (lớp mặt)",
-  "liquify.testSqueeze": "Thử bóp (lớp cơ thể)"
+  "liquify.testSqueeze": "Thử bóp (lớp cơ thể)",
+  "common.reset": "Đặt lại"
 }

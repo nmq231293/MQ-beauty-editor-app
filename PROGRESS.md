@@ -95,6 +95,10 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | v0.5.3 did not remove the bottom gap, so position: fixed was not the cause. The gap (~59 pt) equals the status-bar height: in the home-screen app with viewport-fit=cover and the black-translucent status bar, iOS gives the page a viewport short by the status bar while drawing it from the top of the screen (WebKit bug 236445). v0.5.4 sizes html/body/#root and full-screen overlays to the screen height via --app-h (src/pwa/viewportFix.ts, standalone only, max(innerHeight, screen height) so it is a no-op if iOS fixes the bug); toasts move down by --app-gap. The touch guard from v0.5.3 stays. Debug console prints `[viewport]` with screen size and innerHeight |
 | 2026-12-09 | User decision: every finger-driven edit offers both styles, Standard and Classic. In Liquify all four tools have them (one "Brush style" switch): Classic Push = grab-and-move (Gustafsson); Classic Enlarge/Shrink/Restore = one effect centred where the finger came down, amount set by drag distance (full at one radius: Enlarge 2×, Shrink 1/1.5×, Restore 100%), re-applied live, one undo step, no Strength slider. Stroke kinds are stored as "classic-<tool>". Later finger-driven warp tools follow the same rule |
 | 2026-12-09 | Version 0.5.4 |
+| 2026-12-09 | User decisions after testing v0.5.4: Restore has no Classic style (always painted, keeps Strength); Classic is the default brush style (settings key moved to be.brush2 so existing phones pick up the new default); Reset is taken out of the tool chips and pinned at the right of the chip row behind a divider, in Adjust and Body (shared ToolRow component; the button shows a short "Reset", its spoken label stays specific). This becomes the pattern for later panels |
+| 2026-12-09 | Top of the screen looks slightly dimmed/blurred behind the status bar: the pixels there are identical in the v0.5.3 and v0.5.4 screenshots, so it is not from the height fix; most likely iOS's own status-bar treatment for home-screen apps. Left as is for now |
+| 2026-12-09 | The `[viewport]` line was missing because it was logged before eruda started; it is now printed right after the `[debug]` line |
+| 2026-12-09 | Version 0.5.5 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -103,6 +107,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2 | v0.5.5: Classic is the default brush style; Restore is Standard only; Reset pinned at the right of the tool row (Adjust, Body); `[viewport]` line in the debug console |
 | 2026-12-09 | 2 | v0.5.4: Standard/Classic for all reshape tools; app sized to the full screen in the home-screen app (bottom gap) |
 | 2026-12-09 | 2 | v0.5.3: app fills the screen again (v0.5.1 left a gap at the bottom); page bounce now stopped by a touch guard |
 | 2026-12-09 | 2 | v0.5.2: Push style Standard / Classic (Classic = grab and move with a dashed start circle) |
@@ -182,6 +187,8 @@ User report with a screen recording: everything works smoothly on both phones, a
 | v0.5.3: bottom gap still there; Classic push and other checks good (user, screenshot) | | Seen |
 | v0.5.4: no empty band under the toolbar (toolbar right above the home indicator); dialogs and the loading screen cover the whole screen | | |
 | v0.5.4: Classic on Enlarge, Shrink, Restore: effect stays at the dashed circle, grows with drag distance, one undo per drag | | |
+| v0.5.4: bottom gap gone; top looks slightly dimmed behind the status bar (same as v0.5.3, see decisions) | | Pass |
+| v0.5.5: Body opens with Classic selected; Restore shows Size + Strength and no style switch; Reset sits at the right of the chip row in Adjust and Body and works; `[viewport]` line shows in the debug console | | |
 | v0.5.2: Push → Classic: drag moves the area under the dashed circle smoothly, stops at ~0.9 × circle size, one undo per drag; Standard unchanged; choice remembered | | |
 
 Cloud check of v0.5.2: Classic strokes mixed into the 25-stroke replay test stay bit-identical (live vs replay, undo/redo via snapshots); UI drag shows the dashed start circle, line and finger circle (VI).

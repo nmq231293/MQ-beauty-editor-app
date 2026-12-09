@@ -1,8 +1,9 @@
-import { Eraser, Expand, Hand, RotateCcw, Shrink, type LucideIcon } from 'lucide-react';
+import { Eraser, Expand, Hand, Shrink, type LucideIcon } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { withTest, type EditState } from '../editor/editState';
 import { LIQUIFY_TOOLS, type BrushStyle, type LiquifyTool } from '../warp/liquify';
 import { Slider } from './Slider';
+import { ToolRow } from './ToolRow';
 import type { BrushSettings } from './useLiquifyBrush';
 
 interface Props {
@@ -16,19 +17,25 @@ interface Props {
   debug: boolean;
 }
 
-const ICONS: Record<LiquifyTool, LucideIcon> = { push: Hand, bloat: Expand, pinch: Shrink, restore: Eraser };
+const ICONS: Record<LiquifyTool, LucideIcon> = {
+  push: Hand,
+  bloat: Expand,
+  pinch: Shrink,
+  restore: Eraser,
+};
 const STYLES: BrushStyle[] = ['standard', 'classic'];
 
 /** Manual reshape: brush tools, size and strength. Drawing happens on the photo. */
 export function LiquifyPanel({ edit, settings, onSettings, onSizePreview, onPreview, onCommit, debug }: Props) {
   const { t } = useI18n();
   const set = (patch: Partial<BrushSettings>) => onSettings({ ...settings, ...patch });
-  // Classic takes its amount from the drag, so it has no strength.
-  const classic = settings.style === 'classic';
+  // Restore is always painted (Standard). Classic takes its amount from the drag, so it has no strength.
+  const hasStyles = settings.tool !== 'restore';
+  const classic = hasStyles && settings.style === 'classic';
 
   return (
     <div className="panel tight">
-      <div className="tool-row" role="tablist">
+      <ToolRow resetLabel={t('liquify.reset')} resetDisabled={!edit.liquify.length} onReset={() => onCommit({ ...edit, liquify: [] })}>
         {LIQUIFY_TOOLS.map((tool) => {
           const Icon = ICONS[tool];
           return (
@@ -44,18 +51,22 @@ export function LiquifyPanel({ edit, settings, onSettings, onSizePreview, onPrev
             </button>
           );
         })}
-        <button className="chip" disabled={!edit.liquify.length} onClick={() => onCommit({ ...edit, liquify: [] })} aria-label={t('liquify.resetHint')}>
-          <RotateCcw size={16} />
-          {t('liquify.reset')}
-        </button>
-      </div>
-      <div className="segmented wide small" role="radiogroup" aria-label={t('liquify.brushStyle')} style={{ '--n': 2 } as React.CSSProperties}>
-        {STYLES.map((st) => (
-          <button key={st} role="radio" aria-checked={settings.style === st} className={settings.style === st ? 'active' : ''} onClick={() => set({ style: st })}>
-            {t(`liquify.style.${st}` as MessageKey)}
-          </button>
-        ))}
-      </div>
+      </ToolRow>
+      {hasStyles && (
+        <div className="segmented wide small" role="radiogroup" aria-label={t('liquify.brushStyle')} style={{ '--n': 2 } as React.CSSProperties}>
+          {STYLES.map((st) => (
+            <button
+              key={st}
+              role="radio"
+              aria-checked={settings.style === st}
+              className={settings.style === st ? 'active' : ''}
+              onClick={() => set({ style: st })}
+            >
+              {t(`liquify.style.${st}` as MessageKey)}
+            </button>
+          ))}
+        </div>
+      )}
       <div className={classic ? 'single-slider' : 'slider-pair'}>
         <Slider
           label={t('liquify.size')}
