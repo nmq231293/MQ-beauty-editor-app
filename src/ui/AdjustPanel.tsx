@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import { Contrast, Droplet, Sun, Thermometer, type LucideIcon } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
-import { ADJUST_KEYS, NEUTRAL_EDIT, withAdjust, type AdjustKey, type EditState } from '../editor/editState';
+import { ADJUST_KEYS, withAdjust, type AdjustKey, type EditState } from '../editor/editState';
 import { Slider } from './Slider';
-import { ToolRow } from './ToolRow';
 
 interface Props {
   edit: EditState;
@@ -22,11 +21,10 @@ const ICONS: Record<AdjustKey, LucideIcon> = {
 export function AdjustPanel({ edit, onPreview, onCommit }: Props) {
   const { t } = useI18n();
   const [active, setActive] = useState<AdjustKey>('exposure');
-  const changed = ADJUST_KEYS.some((k) => edit.adjust[k] !== 0);
 
   return (
     <div className="panel tight">
-      <ToolRow resetLabel={t('adjust.reset')} resetDisabled={!changed} onReset={() => onCommit({ ...edit, adjust: NEUTRAL_EDIT.adjust })}>
+      <div className="tool-row" role="tablist">
         {ADJUST_KEYS.map((key) => {
           const Icon = ICONS[key];
           return (
@@ -43,7 +41,7 @@ export function AdjustPanel({ edit, onPreview, onCommit }: Props) {
             </button>
           );
         })}
-      </ToolRow>
+      </div>
       <Slider
         label={t(`adjust.${active}` as MessageKey)}
         value={edit.adjust[active]}

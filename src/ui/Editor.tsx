@@ -5,6 +5,7 @@ import {
   Moon,
   PersonStanding,
   Redo2,
+  RotateCcw,
   Scissors,
   SlidersHorizontal,
   Smile,
@@ -17,7 +18,7 @@ import {
 import { useI18n, type MessageKey } from '../i18n';
 import { isDebugEnabled } from '../debug/eruda';
 import { useTheme } from '../theme';
-import { isNeutral } from '../editor/editState';
+import { isNeutral, NEUTRAL_EDIT, type EditState } from '../editor/editState';
 import type { Photo } from '../editor/photo';
 import { useHistory } from '../editor/useHistory';
 import type { Display } from '../gpu/display';
@@ -43,7 +44,7 @@ const TABS: { id: Tab; label: MessageKey; icon: LucideIcon; soon?: MessageKey }[
 const BRUSH_KEY = 'be.brush2'; // v2: Classic became the default (v0.5.5)
 
 function loadBrush(): BrushSettings {
-  const d: BrushSettings = { tool: 'push', style: 'classic', size: 40, strength: 50 };
+  const d: BrushSettings = { tool: 'push', style: 'classic', size: 40 };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(BRUSH_KEY) ?? '{}') };
   } catch {
@@ -142,6 +143,13 @@ export function Editor({ photo, onClose }: Props) {
   const close = () => (dirty ? setConfirmClose(true) : onClose());
 
   const current = TABS.find((x) => x.id === tab)!;
+  // Reset for the open tab: floats over the photo's bottom-left corner, shown only when there is something to reset.
+  const e = history.edit;
+  const resetFor: Partial<Record<Tab, { show: boolean; label: MessageKey; next: EditState }>> = {
+    adjust: { show: Object.values(e.adjust).some((v) => v !== 0), label: 'adjust.reset', next: { ...e, adjust: NEUTRAL_EDIT.adjust } },
+    body: { show: e.liquify.length > 0, label: 'liquify.reset', next: { ...e, liquify: [] } },
+  };
+  const reset = resetFor[tab];
   const brushMode = tab === 'body' && !comparing;
   const stats = view.stats;
 
@@ -204,6 +212,12 @@ export function Editor({ photo, onClose }: Props) {
           <div className="brush-ring preview" style={{ width: 2 * ringRadiusCss(brush.size), height: 2 * ringRadiusCss(brush.size) }} />
         )}
         {comparing && <span className="badge">{t('editor.original')}</span>}
+        {reset?.show && !comparing && (
+          <button className="stage-reset" onClick={() => history.commit(reset.next)} aria-label={t(reset.label)}>
+            <RotateCcw size={16} />
+            {t('common.reset')}
+          </button>
+        )}
         {debug && stats && (
           <span className="debug-stats">{t('editor.renderStats', { fps: stats.fps, ms: stats.medianMs, p90: stats.p90Ms, dab: stats.dabMs })}</span>
         )}

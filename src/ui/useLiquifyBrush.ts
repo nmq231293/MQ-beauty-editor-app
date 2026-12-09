@@ -9,7 +9,6 @@ export interface BrushSettings {
   /** Standard (builds up along the path) or Classic (one effect at the start point, set by the drag). */
   style: BrushStyle;
   size: number; // 1..100
-  strength: number; // 1..100 (Standard only; Classic takes its amount from the drag)
 }
 
 /** Brush radius on screen (CSS px): 10..120, independent of zoom (zoom in for fine work). */
@@ -17,12 +16,18 @@ export const ringRadiusCss = (size: number) => 10 + size * 1.1;
 
 /** Dab spacing as a fraction of the radius. */
 const SPACING = 0.2;
-/** Per-dab amount at full strength (bloat/pinch: fraction of the radius; restore: fraction removed). */
-const MOVE_AMOUNT: Record<LiquifyTool, number> = { push: 1, bloat: 0.08, pinch: 0.08, restore: 0.25 };
-/** Amount per second when the finger is held still. */
-const HOLD_RATE: Record<LiquifyTool, number> = { push: 0, bloat: 1.2, pinch: 1.2, restore: 3 };
-/** Classic amount when the finger is one radius from the start (Enlarge 2x, Shrink 1/1.5x). */
-const CLASSIC_FULL: Record<LiquifyTool, number> = { push: 0, bloat: 0.5, pinch: 0.5, restore: 0 };
+// No strength setting (like Meitu): amounts are fixed and each stroke is capped, so one
+// stroke cannot overdo it.
+/** Standard Push: content moves this fraction of the finger's path. */
+const PUSH_FOLLOW = 0.5;
+/** Enlarge/Shrink amount: first dab, per dab while moving, per second while held. */
+const FIRST_AMOUNT = 0.04;
+const MOVE_AMOUNT = 0.01;
+const HOLD_RATE = 0.5;
+/** Most Enlarge/Shrink one stroke can add (Standard and Classic): 2x / 1/1.5x at the centre. */
+const STROKE_MAX = 0.5;
+/** Restore: each dab fully restores the brush centre (soft towards the rim). */
+const RESTORE_AMOUNT = 1;
 
 /** Liquify brush: turns finger movement into dabs on the live field; one stroke = one undo step. */
 export function useLiquifyBrush(
@@ -36,7 +41,7 @@ export function useLiquifyBrush(
   settingsRef.current = settings;
   const onStrokeRef = useRef(onStroke);
   onStrokeRef.current = onStroke;
-  const state = useRef({ x: 0, y: 0, sx: 0, sy: 0, radius: 0, lastMove: 0, raf: 0, lastFrame: 0, active: false, classic: false, tool: 'push' as LiquifyTool });
+  const state = useRef({ x: 0, y: 0, sx: 0, sy: 0, radius: 0, lastMove: 0, raf: 0, lastFrame: 0, used: 0, active: false, classic: false, tool: 'push' as LiquifyTool });
 
   return useMemo<BrushHandlers>(() => {
     const liq = engine.liquify;
@@ -48,13 +53,20 @@ export function useLiquifyBrush(
       d?.requestFrame();
     };
 
+    /** Enlarge/Shrink dab within what is left of the stroke's budget. */
+    const sizeDab = (x: number, y: number, amount: number) => {
+      const a = Math.min(amount, STROKE_MAX - s.used);
+      if (a <= 1e-4) return;
+      s.used += a;
+      liq.dab(x, y, a, 0);
+    };
+
     const holdLoop = (t: number) => {
       if (!s.active) return;
-      const { tool, strength } = settingsRef.current;
       const dt = Math.min(0.05, (t - s.lastFrame) / 1000);
       s.lastFrame = t;
-      if (HOLD_RATE[tool] > 0 && t - s.lastMove > 60) {
-        liq.dab(s.x, s.y, Math.min(0.3, HOLD_RATE[tool] * (strength / 100) * dt), 0);
+      if ((s.tool === 'bloat' || s.tool === 'pinch') && t - s.lastMove > 60) {
+        sizeDab(s.x, s.y, HOLD_RATE * dt);
         redraw();
       }
       s.raf = requestAnimationFrame(holdLoop);
@@ -64,12 +76,13 @@ export function useLiquifyBrush(
       ringRadius: () => ringRadiusCss(settingsRef.current.size),
       anchor: () => (s.active && s.classic ? { x: s.sx * lWork, y: s.sy * lWork } : null),
       start(x, y, view) {
-        const { tool, style, size, strength } = settingsRef.current;
+        const { tool, style, size } = settingsRef.current;
         // Screen-size brush -> L units at the current zoom, at least 3 grid cells.
         s.radius = Math.max(3 / LIQUIFY_GRID, ringRadiusCss(size) / view.s / lWork);
         s.x = s.sx = x / lWork;
         s.y = s.sy = y / lWork;
         s.active = true;
+        s.used = 0;
         s.tool = tool;
         s.classic = style === 'classic' && tool !== 'restore'; // Restore is always painted
         if (s.classic) {
@@ -78,15 +91,15 @@ export function useLiquifyBrush(
           return;
         }
         liq.begin(tool, s.radius);
-        if (tool !== 'push') liq.dab(s.x, s.y, MOVE_AMOUNT[tool] * (strength / 100), 0);
+        if (tool === 'restore') liq.dab(s.x, s.y, RESTORE_AMOUNT, 0);
+        else if (tool !== 'push') sizeDab(s.x, s.y, FIRST_AMOUNT);
         s.lastMove = s.lastFrame = performance.now();
         s.raf = requestAnimationFrame(holdLoop);
         redraw();
       },
       move(x, y) {
         if (!s.active) return;
-        const { tool, strength } = settingsRef.current;
-        const k = strength / 100;
+        const tool = s.tool;
         const nx = x / lWork;
         const ny = y / lWork;
         if (s.classic) {
@@ -103,7 +116,7 @@ export function useLiquifyBrush(
             liq.drag(s.sx, s.sy, vx, vy);
           } else {
             // Drag distance sets the amount: full at one radius from the start.
-            liq.drag(s.sx, s.sy, Math.min(1, len / s.radius) * CLASSIC_FULL[s.tool], 0);
+            liq.drag(s.sx, s.sy, Math.min(1, len / s.radius) * STROKE_MAX, 0);
           }
           redraw();
           return;
@@ -113,12 +126,13 @@ export function useLiquifyBrush(
         if (dist < step) return;
         const ux = (nx - s.x) / dist;
         const uy = (ny - s.y) / dist;
-        // Equal steps along the path; a push dab moves content by one step × strength.
+        // Equal steps along the path; a push dab moves content by PUSH_FOLLOW of one step.
         while (dist >= step) {
           const px = s.x + ux * step;
           const py = s.y + uy * step;
-          if (tool === 'push') liq.dab(px, py, ux * step * k, uy * step * k);
-          else liq.dab(px, py, MOVE_AMOUNT[tool] * k * SPACING, 0);
+          if (tool === 'push') liq.dab(px, py, ux * step * PUSH_FOLLOW, uy * step * PUSH_FOLLOW);
+          else if (tool === 'restore') liq.dab(px, py, RESTORE_AMOUNT, 0);
+          else sizeDab(px, py, MOVE_AMOUNT);
           s.x = px;
           s.y = py;
           dist -= step;

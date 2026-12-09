@@ -3,7 +3,6 @@ import { useI18n, type MessageKey } from '../i18n';
 import { withTest, type EditState } from '../editor/editState';
 import { LIQUIFY_TOOLS, type BrushStyle, type LiquifyTool } from '../warp/liquify';
 import { Slider } from './Slider';
-import { ToolRow } from './ToolRow';
 import type { BrushSettings } from './useLiquifyBrush';
 
 interface Props {
@@ -29,13 +28,13 @@ const STYLES: BrushStyle[] = ['standard', 'classic'];
 export function LiquifyPanel({ edit, settings, onSettings, onSizePreview, onPreview, onCommit, debug }: Props) {
   const { t } = useI18n();
   const set = (patch: Partial<BrushSettings>) => onSettings({ ...settings, ...patch });
-  // Restore is always painted (Standard). Classic takes its amount from the drag, so it has no strength.
+  // Restore is always painted (Standard).
   const hasStyles = settings.tool !== 'restore';
   const classic = hasStyles && settings.style === 'classic';
 
   return (
     <div className="panel tight">
-      <ToolRow resetLabel={t('liquify.reset')} resetDisabled={!edit.liquify.length} onReset={() => onCommit({ ...edit, liquify: [] })}>
+      <div className="tool-row" role="tablist">
         {LIQUIFY_TOOLS.map((tool) => {
           const Icon = ICONS[tool];
           return (
@@ -51,7 +50,7 @@ export function LiquifyPanel({ edit, settings, onSettings, onSizePreview, onPrev
             </button>
           );
         })}
-      </ToolRow>
+      </div>
       {hasStyles && (
         <div className="segmented wide small" role="radiogroup" aria-label={t('liquify.brushStyle')} style={{ '--n': 2 } as React.CSSProperties}>
           {STYLES.map((st) => (
@@ -67,21 +66,28 @@ export function LiquifyPanel({ edit, settings, onSettings, onSizePreview, onPrev
           ))}
         </div>
       )}
-      <div className={classic ? 'single-slider' : 'slider-pair'}>
-        <Slider
-          label={t('liquify.size')}
-          value={settings.size}
-          min={1}
-          max={100}
-          onChange={(v) => {
-            onSizePreview(true);
-            set({ size: v });
-          }}
-          onCommit={() => onSizePreview(false)}
-        />
-        {!classic && <Slider label={t('liquify.strength')} value={settings.strength} min={1} max={100} onChange={(v) => set({ strength: v })} />}
-      </div>
-      <p className="muted small panel-hint">{t(classic ? (settings.tool === 'push' ? 'liquify.hintClassic' : 'liquify.hintClassicAmount') : 'liquify.hint')}</p>
+      <Slider
+        label={t('liquify.size')}
+        value={settings.size}
+        min={1}
+        max={100}
+        onChange={(v) => {
+          onSizePreview(true);
+          set({ size: v });
+        }}
+        onCommit={() => onSizePreview(false)}
+      />
+      <p className="muted small panel-hint">
+        {t(
+          settings.tool === 'restore'
+            ? 'liquify.hintRestore'
+            : classic
+              ? settings.tool === 'push'
+                ? 'liquify.hintClassic'
+                : 'liquify.hintClassicAmount'
+              : 'liquify.hint',
+        )}
+      </p>
       {debug && (
         <div className="debug-box">
           <p className="muted small">{t('liquify.testTitle')}</p>

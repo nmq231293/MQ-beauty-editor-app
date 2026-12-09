@@ -99,6 +99,10 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Top of the screen looks slightly dimmed/blurred behind the status bar: the pixels there are identical in the v0.5.3 and v0.5.4 screenshots, so it is not from the height fix; most likely iOS's own status-bar treatment for home-screen apps. Left as is for now |
 | 2026-12-09 | The `[viewport]` line was missing because it was logged before eruda started; it is now printed right after the `[debug]` line |
 | 2026-12-09 | Version 0.5.5 |
+| 2026-12-09 | Phone log (v0.5.5): `[viewport] standalone: screen 430x932, innerHeight 873, app height 932px (gap 59px)` — confirms the viewport is short by exactly the status bar (59 pt), so the --app-h fix is the right one |
+| 2026-12-09 | Status-bar band measured on the screenshot: iOS draws a lighter band to ~47 pt, fading out by ~90 pt (safe area top is 59 pt). v0.5.6: in the home-screen app the editor bar and the Home top bar start 24 px lower (--top-clear) so the controls sit below the band; the photo area is 24 px shorter |
+| 2026-12-09 | User decisions (Meitu as reference): no Strength slider at all. Standard Push moves content half the finger's path; Standard Enlarge/Shrink grow while moving or holding but one stroke never adds more than Classic's maximum (budget 0.5 = 2x / 1/1.5x at the centre); Restore restores the touched part at once (full at the brush centre, soft edge), no hold, no strength. Reset moved out of the panels to a glass pill over the photo's bottom-left corner, shown only when the open tab has something to reset (Adjust, Body); ToolRow removed |
+| 2026-12-09 | Version 0.5.6 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -107,6 +111,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2 | v0.5.6: controls start below iOS's status-bar band; no Strength slider (fixed amounts, per-stroke cap); Restore works at once; Reset as a floating pill on the photo |
 | 2026-12-09 | 2 | v0.5.5: Classic is the default brush style; Restore is Standard only; Reset pinned at the right of the tool row (Adjust, Body); `[viewport]` line in the debug console |
 | 2026-12-09 | 2 | v0.5.4: Standard/Classic for all reshape tools; app sized to the full screen in the home-screen app (bottom gap) |
 | 2026-12-09 | 2 | v0.5.3: app fills the screen again (v0.5.1 left a gap at the bottom); page bounce now stopped by a touch guard |
@@ -189,6 +194,8 @@ User report with a screen recording: everything works smoothly on both phones, a
 | v0.5.4: Classic on Enlarge, Shrink, Restore: effect stays at the dashed circle, grows with drag distance, one undo per drag | | |
 | v0.5.4: bottom gap gone; top looks slightly dimmed behind the status bar (same as v0.5.3, see decisions) | | Pass |
 | v0.5.5: Body opens with Classic selected; Restore shows Size + Strength and no style switch; Reset sits at the right of the chip row in Adjust and Body and works; `[viewport]` line shows in the debug console | | |
+| v0.5.5: `[viewport]` line shown (gap 59 px); user asks for controls below the dimmed band, Reset somewhere else, no strength | | Seen |
+| v0.5.6: top pills sit below the dimmed band; Reset pill appears on the photo after an edit (Adjust and Body) and disappears after use; no Strength slider; Standard Enlarge/Shrink stop growing at a safe maximum per stroke; Restore puts the touched part back at once | | |
 | v0.5.2: Push → Classic: drag moves the area under the dashed circle smoothly, stops at ~0.9 × circle size, one undo per drag; Standard unchanged; choice remembered | | |
 
 Cloud check of v0.5.2: Classic strokes mixed into the 25-stroke replay test stay bit-identical (live vs replay, undo/redo via snapshots); UI drag shows the dashed start circle, line and finger circle (VI).
