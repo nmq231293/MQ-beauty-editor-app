@@ -503,8 +503,11 @@ export function hairOwnership(I: Guide, hairAlpha: Float32Array, persons: Person
   const label = new Int8Array(n).fill(-1);
   const dist = new Float64Array(n).fill(Infinity);
   const heap = new Heap(n);
+  // Seeds only where the person ownership agrees: in tight groups an enlarged face oval
+  // also covers the neighbour's hair.
   const seed = (i: number, k: number) => {
     if (label[i] !== -1 || h[i] < 0.5) return;
+    if (k < 4 && own[i * 4 + k] < 160) return;
     label[i] = k;
     dist[i] = 0;
     heap.push(0, i);

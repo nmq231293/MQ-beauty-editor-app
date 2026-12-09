@@ -12,7 +12,7 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | 1 | Core editor | Done | Sonnet 5.5 / medium | v0.2.1 accepted on iPhone 12 and 14 Pro Max (2026-12-08) |
 | 1b | HDR export (gain maps) | Done 2026-12-09 (v0.4.3); on the 12 Pro Max the gain map is found when photos arrive through the Files app (HDR lab, 2026-12-09) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; preview speed decision moved to Phase 2 |
 | 2 | Warp engine + tool stacking | Done 2026-12-09 (v0.5.0 on both phones, above 40 fps; v0.5.1 page-bounce fix to confirm) | Opus 5.5 / high | WebGPU-only renderer; liquify brushes; gain map warped by the same field |
-| 2b | Person layer (masks, edges, clean plate) | Part 1 (masks, edges, decontamination) testing on iPhone (v0.6.0); part 2 (clean plate, Lock background) after Phase 5 | Opus 5.5 / high | Added in design review; delivered to the user as a "Lock background" (Khoá nền) toggle like Meitu's |
+| 2b | Person layer (masks, edges, clean plate) | Part 1 (masks, edges, decontamination) done 2026-12-09 (v0.6.4; leftovers go to the Phase 5 manual fixes); part 2 (clean plate, Lock background) after Phase 5 | Opus 5.5 / high | Added in design review; delivered to the user as a "Lock background" (Khoá nền) toggle like Meitu's |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 4 | Body and posture | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 5 | Hair | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -137,6 +137,9 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Hair ownership gets its own geodesic pass that may only travel through hair (hair alpha ≥ 0.1, colour-change cost on the smoothed image, gamma 4), seeded with the hair inside each face oval enlarged 1.4× (head disc for pose-only people); hair nobody owns in the person ownership seeds a competing "other". Hair no hair path reaches keeps the person ownership. Shader: new ownership texture for hair (binding 14) used by the hair views. IMG_5673: the curl tips now stay with the middle woman; a thin seam remains where the right woman's hair touches the middle woman's head |
 | 2026-12-09 | Decision (user's suggestion, recommended): automatic separation of touching same-coloured hair has a ceiling, so Phase 5 adds manual fixes in the Hair tab: (1) "This is her hair" scribble: a stroke adds seeds for the selected person to the hair geodesic pass and ownership is recomputed in the worker (~0.1–0.3 s), so a short stroke moves a whole lock along its colour edges; (2) Add / Erase hair brush (Meitu-like mask brush) for hair the segmenter missed or invented (e.g. the dark patch on the overalls). Strokes are stored in the edit state (undo/redo, replay) |
 | 2026-12-09 | Version 0.6.3 |
+| 2026-12-09 | Phone test v0.6.3 (IMG_5673): persons 1 and 2 correct; person 3 still had a wisp over the middle woman's head, pink on the middle woman's hair ends beside her chin, and some of her own light-brown temple strands missing. Cause of the first: the enlarged face oval (1.4×) of the right woman covered the middle woman's hair (faces almost touch). Hair seeds are now planted only where the person ownership agrees (≥ 160/255). Cloud: wisp gone, temple strands included; a small patch beside the chin remains |
+| 2026-12-09 | Decision: stop automatic tuning here (diminishing returns) and close 2b part 1; remaining seams are for the Phase 5 manual fixes ("This is her hair" scribble, Add/Erase hair brush) |
+| 2026-12-09 | Version 0.6.4 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -145,6 +148,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2b | v0.6.4: cleaner hair split where faces almost touch; Phase 2b part 1 closed |
 | 2026-12-09 | 2b | v0.6.3: hair follows hair: locks resting on a neighbour's clothes stay with their owner |
 | 2026-12-09 | 2b | v0.6.2: group photos: each person's hair stays theirs (face-only seeds); models on the CPU by default (no 30 s first run) |
 | 2026-12-09 | 2b | v0.6.1: group photos: people found by face as well as body, each person owns their own hair (geodesic ownership); fix for a crash on odd-sized images; debug CPU/GPU switch |
@@ -241,7 +245,7 @@ Turn debug on (tap the version 5 times) to see the timing line in the Hair tab a
 | `[vision]` line: GPU or CPU delegate | | |
 | Long hair, curly hair, hair on a busy background (wife's photos): pink covers the hair, little outside it | | |
 | Edges view: no light or dark rim around hair and shoulders | | |
-| Group photo: one chip per person; tapping a chip moves the pink to that person's hair | | v0.6.0 fail: 1 person found; v0.6.1: 3 people but hair mixed; v0.6.2: mostly right, curl tips and seams wrong; v0.6.3 to test |
+| Group photo: one chip per person; tapping a chip moves the pink to that person's hair | | v0.6.0 fail: 1 person found; v0.6.1: 3 people but hair mixed; v0.6.2: mostly right, curl tips and seams wrong; v0.6.3: persons 1–2 right, person 3 seams; v0.6.4 small patch left (manual fix in Phase 5) |
 | Brushes, HDR and export still work as before | | |
 
 ### Phase 2 session 1 – cloud workspace (headless Chrome, SwiftShader WebGPU), v0.5.0, 2026-12-09
