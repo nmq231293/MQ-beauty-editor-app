@@ -182,5 +182,6 @@
   "hair.view.hairEdges": "Hair edges",
   "hair.view.matte": "Matte",
   "hair.refined": "Refined",
-  "hair.debugTimes": "{d} · {n} people · {total} ms (load {load}, pose {pose}, segment {seg}, crops {crops}, refine {refine})"
+  "hair.debugTimes": "{d} · {n} people · {total} ms (load {load}, pose {pose}, segment {seg}, crops {crops}, refine {refine})",
+  "hair.cpu": "CPU models"
 }

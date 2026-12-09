@@ -1,6 +1,6 @@
 import { Eye, EyeOff, RotateCw, User } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
-import { MODEL_DOWNLOAD_MB } from '../vision/models';
+import { forceCpu, MODEL_DOWNLOAD_MB } from '../vision/models';
 import type { PersonLayerState } from './usePersonLayer';
 import { ProgressRing } from './ProgressRing';
 
@@ -90,6 +90,21 @@ export function HairPanel({ state, person, onPerson, showHair, onShowHair, debug
             ))}
             <button className={`chip tool-chip${refined ? ' active' : ''}`} aria-pressed={refined} onClick={() => onRefined(!refined)}>
               {t('hair.refined')}
+            </button>
+            <button
+              className={`chip tool-chip${forceCpu() ? ' active' : ''}`}
+              aria-pressed={forceCpu()}
+              onClick={() => {
+                try {
+                  if (forceCpu()) localStorage.removeItem('be.visionCpu');
+                  else localStorage.setItem('be.visionCpu', '1');
+                } catch {
+                  /* private mode */
+                }
+                state.restart();
+              }}
+            >
+              {t('hair.cpu')}
             </button>
           </div>
           <p className="muted small panel-hint">

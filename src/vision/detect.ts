@@ -1,13 +1,15 @@
 // Runs the models on one photo and merges their outputs into raw masks at the
 // analysis size (long side 1024):
 //   person = 1 - background (Selfie Multiclass), hair = hair class,
-//   one pose mask per detected person (used only to tell people apart).
+//   people = faces (Face Landmarker) and bodies (Pose Landmarker), matched by the
+//   pose's nose lying in a face. Faces find people in close group selfies, where the
+//   pose detector reports only one; poses find people whose faces are too small.
 // The segmenter sees 256x256, so after the full-image pass each person is segmented
 // again on crops of the working image (body, then head and shoulders for hair detail),
 // merged with feathered borders.
 import type { MPMask } from '@mediapipe/tasks-vision';
 import { createCanvas, freeCanvas, get2d, workingColorSpace } from '../editor/canvas';
-import { confidenceToMask } from './refine';
+import { confidenceToMask, type PersonSeed } from './refine';
 import type { VisionModels } from './models';
 
 export const ANALYSIS_LONG_SIDE = 1024;
@@ -15,14 +17,14 @@ const MAX_PEOPLE = 4;
 const MAX_CROPS = 6;
 const CROP_SIZE = 512;
 
-export interface PersonInfo {
-  /** 33 pose landmarks: x, y (0..1 of the image), visibility. */
-  landmarks: Float32Array;
-  /** Bounding box of the pose mask, 0..1 of the image: x0, y0, x1, y1. */
-  box: [number, number, number, number];
-  /** Share of the image covered by the pose mask. */
-  area: number;
+export interface PersonInfo extends PersonSeed {
+  /** Head centre, 0..1 of the image. */
+  cx: number;
+  cy: number;
 }
+
+// Face oval in the 478-point face mesh (MediaPipe FACEMESH_FACE_OVAL order).
+const FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
 
 export interface RawMasks {
   w: number;
@@ -31,8 +33,12 @@ export interface RawMasks {
   rgba: Uint8ClampedArray;
   person: Float32Array;
   hair: Float32Array;
-  poseMasks: Float32Array[];
+  faceSkin: Float32Array;
+  /** People left to right (at most 4); `primary` = the largest head. */
   persons: PersonInfo[];
+  primary: number;
+  faces: number;
+  poses: number;
   crops: number;
   ms: Record<string, number>;
 }
@@ -43,8 +49,9 @@ export async function detect(models: VisionModels, working: HTMLCanvasElement, o
   const ms: Record<string, number> = {};
   const WL = Math.max(working.width, working.height);
   const s = Math.min(1, ANALYSIS_LONG_SIDE / WL);
-  const w = Math.max(1, Math.round(working.width * s));
-  const h = Math.max(1, Math.round(working.height * s));
+  // Multiples of 4: MediaPipe's CPU path aborts on odd widths (image_frame.cc ChannelSize check).
+  const w = Math.max(4, Math.round((working.width * s) / 4) * 4);
+  const h = Math.max(4, Math.round((working.height * s) / 4) * 4);
   const cs = workingColorSpace();
   const A = createCanvas(w, h);
   const actx = get2d(A, cs);
@@ -53,21 +60,27 @@ export async function detect(models: VisionModels, working: HTMLCanvasElement, o
   const rgba = actx.getImageData(0, 0, w, h, { colorSpace: cs }).data;
 
   try {
-    // 1. People and their coarse masks.
+    // 1. Bodies, then faces.
     onStep('pose', 0);
     await frame();
     let t = performance.now();
     const pr = models.pose.detect(A);
-    let people: { lm: Float32Array; mask: Float32Array }[] = [];
+    let poses: { lm: Float32Array; mask: Float32Array }[] = [];
     pr.landmarks.forEach((lms, i) => {
       const m = pr.segmentationMasks?.[i];
       if (!m) return;
       const lm = new Float32Array(33 * 3);
       lms.forEach((p, k) => lm.set([p.x, p.y, p.visibility ?? 0], k * 3));
-      people.push({ lm, mask: readMask(m, w, h) });
+      poses.push({ lm, mask: readMask(m, w, h) });
     });
     pr.close();
-    people = dedupe(people, w, h);
+    poses = dedupe(poses, w, h);
+    const fr = models.face.detect(A);
+    const faces = fr.faceLandmarks.map((pts) => {
+      const oval = new Float32Array(FACE_OVAL.length * 2);
+      FACE_OVAL.forEach((k, j) => oval.set([pts[k].x, pts[k].y], j * 2));
+      return oval;
+    });
     ms.pose = performance.now() - t;
 
     // 2. Classes on the whole image.
@@ -77,18 +90,22 @@ export async function detect(models: VisionModels, working: HTMLCanvasElement, o
     const full = segment(models, A, w, h);
     const person = full.person;
     const hair = full.hair;
+    const faceSkin = full.faceSkin!;
     for (let i = 0; i < person.length; i += 97) if (!Number.isFinite(person[i]) || !Number.isFinite(hair[i])) throw new Error('segmenter returned invalid values');
     ms.segment = performance.now() - t;
+
+    const people = gatherPeople(poses, faces, person, w, h);
 
     // 3. Finer passes on crops (body for small people, head and shoulders for hair).
     t = performance.now();
     const crops: Rect[] = [];
     for (const p of people) {
-      const b = maskBox(p.mask, w, h);
-      if (!b) continue;
-      const body = expand(b, 0.12, w, h);
-      if (Math.max(body.x1 - body.x0, body.y1 - body.y0) < 0.6 * Math.max(w, h)) crops.push(body);
-      const head = headRect(p.lm, w, h);
+      const b = p.mask ? maskBox(p.mask, w, h) : null;
+      if (b) {
+        const body = expand(b, 0.12, w, h);
+        if (Math.max(body.x1 - body.x0, body.y1 - body.y0) < 0.6 * Math.max(w, h)) crops.push(body);
+      }
+      const head = headRect(p.info, w, h);
       if (head && Math.max(head.x1 - head.x0, head.y1 - head.y0) < 0.8 * Math.max(w, h)) crops.push(head);
     }
     const used = crops.slice(0, MAX_CROPS);
@@ -101,16 +118,77 @@ export async function detect(models: VisionModels, working: HTMLCanvasElement, o
 
     confidenceToMask(person);
     confidenceToMask(hair);
-    const persons: PersonInfo[] = people.map((p) => {
-      const b = maskBox(p.mask, w, h) ?? { x0: 0, y0: 0, x1: w, y1: h };
-      let area = 0;
-      for (const v of p.mask) area += v;
-      return { landmarks: p.lm, box: [b.x0 / w, b.y0 / h, b.x1 / w, b.y1 / h], area: area / (w * h) };
-    });
-    return { w, h, rgba, person, hair, poseMasks: people.map((p) => p.mask), persons, crops: used.length, ms };
+    const persons = people.map((p) => p.info);
+    let primary = 0;
+    persons.forEach((p, i) => p.head > persons[primary].head && (primary = i));
+    return { w, h, rgba, person, hair, faceSkin, persons, primary, faces: faces.length, poses: poses.length, crops: used.length, ms };
   } finally {
     freeCanvas(A);
   }
+}
+
+interface Candidate {
+  info: PersonInfo;
+  mask: Float32Array | null;
+}
+
+/**
+ * One entry per person: a pose joins the face that contains its nose; a face without
+ * a pose is kept when the segmenter sees a person there (not a face on a poster).
+ * At most 4 (the shader's ownership channels), largest heads first, then left to right.
+ */
+function gatherPeople(poses: { lm: Float32Array; mask: Float32Array }[], faces: Float32Array[], person: Float32Array, w: number, h: number): Candidate[] {
+  const L = Math.max(w, h);
+  const faceInfo = faces.map((oval) => {
+    let x0 = 1;
+    let y0 = 1;
+    let x1 = 0;
+    let y1 = 0;
+    let cx = 0;
+    let cy = 0;
+    for (let j = 0; j < oval.length; j += 2) {
+      x0 = Math.min(x0, oval[j]);
+      x1 = Math.max(x1, oval[j]);
+      y0 = Math.min(y0, oval[j + 1]);
+      y1 = Math.max(y1, oval[j + 1]);
+      cx += oval[j];
+      cy += oval[j + 1];
+    }
+    const n = oval.length / 2;
+    // Oval points 8 and 28 are the face's sides (mesh 454 and 234).
+    const width = Math.hypot((oval[16] - oval[56]) * w, (oval[17] - oval[57]) * h) / L;
+    return { oval, x0, y0, x1, y1, cx: cx / n, cy: cy / n, head: 1.15 * width, used: false };
+  });
+  const out: Candidate[] = [];
+  for (const p of poses) {
+    const nx = p.lm[0];
+    const ny = p.lm[1];
+    const f = faceInfo.find((f) => {
+      const mx = 0.25 * (f.x1 - f.x0);
+      const my = 0.25 * (f.y1 - f.y0);
+      return !f.used && nx > f.x0 - mx && nx < f.x1 + mx && ny > f.y0 - my && ny < f.y1 + my;
+    });
+    if (f) f.used = true;
+    const P = (k: number) => [p.lm[k * 3] * w, p.lm[k * 3 + 1] * h] as const;
+    const d = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const poseHead = Math.max(d(P(7), P(8)), 2.2 * d(P(2), P(5))) / L;
+    const head = f ? f.head : poseHead;
+    out.push({
+      info: { pose: p.lm, oval: f?.oval ?? null, head, cx: f ? f.cx : nx, cy: f ? f.cy : ny - (0.25 * poseHead * L) / h },
+      mask: p.mask,
+    });
+  }
+  for (const f of faceInfo) {
+    if (f.used) continue;
+    const px = Math.min(w - 1, Math.max(0, Math.round(f.cx * w)));
+    const py = Math.min(h - 1, Math.max(0, Math.round(f.cy * h)));
+    if (person[py * w + px] < 0.4) continue;
+    out.push({ info: { pose: null, oval: f.oval, head: f.head, cx: f.cx, cy: f.cy }, mask: null });
+  }
+  return out
+    .sort((a, b) => b.info.head - a.info.head)
+    .slice(0, MAX_PEOPLE)
+    .sort((a, b) => a.info.cx - b.info.cx);
 }
 
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -160,14 +238,14 @@ function dedupe<T extends { mask: Float32Array }>(people: T[], w: number, h: num
   return kept.map((k) => k.p);
 }
 
-function segment(models: VisionModels, src: HTMLCanvasElement, w: number, h: number): { person: Float32Array; hair: Float32Array } {
+function segment(models: VisionModels, src: HTMLCanvasElement, w: number, h: number, withFace = true): { person: Float32Array; hair: Float32Array; faceSkin: Float32Array | null } {
   const r = models.seg.segment(src);
   try {
     const m = r.confidenceMasks;
     if (!m || m.length < 2) throw new Error('segmenter returned no masks');
     const person = readMask(m[0], w, h);
     for (let i = 0; i < person.length; i++) person[i] = 1 - person[i];
-    return { person, hair: readMask(m[1], w, h) };
+    return { person, hair: readMask(m[1], w, h), faceSkin: withFace && m[3] ? readMask(m[3], w, h) : null };
   } finally {
     r.close();
   }
@@ -200,17 +278,17 @@ function clip(r: Rect, w: number, h: number): Rect {
 }
 
 /** Head and shoulders, roomy enough for hair down to the shoulders (analysis px). */
-function headRect(lm: Float32Array, w: number, h: number): Rect | null {
-  const P = (k: number) => ({ x: lm[k * 3] * w, y: lm[k * 3 + 1] * h, v: lm[k * 3 + 2] });
-  const d = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
-  const nose = P(0);
-  if (nose.v < 0.3) return null;
-  const headW = Math.max(d(P(7), P(8)), 2.2 * d(P(2), P(5)));
-  const shoulders = P(11).v > 0.3 && P(12).v > 0.3 ? d(P(11), P(12)) : 0;
-  const side = Math.max(3.2 * headW, 1.6 * shoulders);
+function headRect(p: PersonInfo, w: number, h: number): Rect | null {
+  const L = Math.max(w, h);
+  const head = p.head * L;
+  let shoulders = 0;
+  const lm = p.pose;
+  if (lm && lm[11 * 3 + 2] > 0.3 && lm[12 * 3 + 2] > 0.3) shoulders = Math.hypot((lm[33] - lm[36]) * w, (lm[34] - lm[37]) * h);
+  const side = Math.max(2.8 * head, 1.6 * shoulders);
   if (side < 8) return null;
-  const top = nose.y - 0.42 * side;
-  return clip({ x0: nose.x - side / 2, y0: top, x1: nose.x + side / 2, y1: top + side }, w, h);
+  const cx = p.cx * w;
+  const top = p.cy * h - 0.36 * side;
+  return clip({ x0: cx - side / 2, y0: top, x1: cx + side / 2, y1: top + side }, w, h);
 }
 
 /** Segment a crop of the working image and blend it into the analysis-size masks. */
@@ -218,14 +296,14 @@ function mergeCrop(models: VisionModels, working: HTMLCanvasElement, s: number, 
   const rw = r.x1 - r.x0;
   const rh = r.y1 - r.y0;
   const k = CROP_SIZE / Math.max(rw, rh);
-  const cw = Math.max(16, Math.round(rw * k));
-  const ch = Math.max(16, Math.round(rh * k));
+  const cw = Math.max(16, Math.round((rw * k) / 4) * 4);
+  const ch = Math.max(16, Math.round((rh * k) / 4) * 4);
   const c = createCanvas(cw, ch);
   try {
     const ctx = get2d(c, workingColorSpace());
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(working, r.x0 / s, r.y0 / s, rw / s, rh / s, 0, 0, cw, ch);
-    const m = segment(models, c, cw, ch);
+    const m = segment(models, c, cw, ch, false);
     // Feather only the sides that lie inside the image (no data beyond the border).
     const fw = 0.08 * Math.max(rw, rh);
     const x0 = Math.floor(r.x0);

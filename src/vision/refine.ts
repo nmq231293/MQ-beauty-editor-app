@@ -307,42 +307,229 @@ function packRgb8(ch: Float32Array[], n: number): Uint8Array {
   return o;
 }
 
-// Pose bones (MediaPipe indices): neck is added from the head centre.
+// Pose bones used as ownership seeds (MediaPipe indices).
 const BONES = [
-  [11, 12], [11, 13], [13, 15], [15, 19], [12, 14], [14, 16], [16, 20],
-  [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [27, 31], [24, 26], [26, 28], [28, 32],
+  [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+  [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28],
 ];
 
+/** What the ownership step knows about one person (coordinates 0..1 of the image). */
+export interface PersonSeed {
+  /** 33 pose landmarks x, y, visibility, or null (face only). */
+  pose: Float32Array | null;
+  /** Face oval (36 x [x, y]) from the Face Landmarker, or null (pose only). */
+  oval: Float32Array | null;
+  /** Head width as a fraction of the image's long side. */
+  head: number;
+}
+
 /**
- * 1 near the person's skeleton (head disc, neck, limbs, torso), fading to 0 further
- * out; sizes follow the head width. Keeps a pose mask from claiming a neighbour's
- * hand or phone (the pose model's own mask often does).
+ * Per-person ownership by geodesic distance (multi-source Dijkstra on an 8-connected
+ * grid). Seeds: each person's face oval (shrunk) and visible pose bones. A step costs
+ * its length x (1 + beta x colour change) x (1 + gamma x (1 - alpha)) and pixels with
+ * no person mask cannot be crossed, so a region belongs to the person it is connected
+ * to with the fewest colour edges in between: a strand of hair to the head it grows
+ * from, not to the nearest face. Face-skin patches that belong to no detected person
+ * (e.g. a half face at the photo's edge) seed an "other" label that competes too, so
+ * an undetected person touching a detected one is not claimed.
+ * Output: rgba8, channel k = share of person k (2 px soft seams), 0 for regions no
+ * detected person wins.
  */
-export function skeletonGate(lm: Float32Array, ow: number, oh: number): Float32Array {
-  const P = (k: number) => [lm[k * 3] * ow, lm[k * 3 + 1] * oh] as const;
-  const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]); // ow/oh keep the aspect
-  const headW = Math.max(dist(P(7), P(8)), 2.2 * dist(P(2), P(5)), 2);
-  const nose = P(0);
-  const head = [nose[0], nose[1] - 0.25 * headW] as const;
-  const neck = [(P(11)[0] + P(12)[0]) / 2, (P(11)[1] + P(12)[1]) / 2] as const;
-  const segs: [readonly number[], readonly number[], number][] = [[head, head, 0.9 * headW], [head, neck, 0.6 * headW]];
-  for (const [a, b] of BONES) segs.push([P(a), P(b), 0.5 * headW]);
-  const torso = [P(11), P(12), P(24), P(23)];
-  const fade = 0.5 * headW;
-  const out = new Float32Array(ow * oh);
-  for (let y = 0; y < oh; y++) {
-    for (let x = 0; x < ow; x++) {
-      const px = x + 0.5;
-      const py = y + 0.5;
-      let best = inPolygon(px, py, torso) ? 0 : Infinity;
-      for (const [a, b, r] of segs) {
-        const d = segDist(px, py, a[0], a[1], b[0], b[1]) - r;
-        if (d < best) best = d;
+export function ownershipGeodesic(I: Guide, alpha: Float32Array, faceSkin: Float32Array, persons: PersonSeed[], ow: number, oh: number): Uint8Array {
+  const n = ow * oh;
+  const out = new Uint8Array(n * 4);
+  if (!persons.length) {
+    // No person found: treat the whole photo as one person (channel 0).
+    for (let i = 0; i < n; i++) out[i * 4] = 255;
+    return out;
+  }
+  const r = downsample(I.r, I.w, I.h, ow, oh);
+  const g = downsample(I.g, I.w, I.h, ow, oh);
+  const b = downsample(I.b, I.w, I.h, ow, oh);
+  const a = downsample(alpha, I.w, I.h, ow, oh);
+  const L = Math.max(ow, oh);
+
+  // Seeds.
+  const label = new Int8Array(n).fill(-1);
+  const dist = new Float64Array(n).fill(Infinity); // same precision as the heap keys (stale-entry check)
+  const w = I.w;
+  const h = I.h;
+  const heap = new Heap(n);
+  const seed = (i: number, k: number) => {
+    if (label[i] !== -1 || a[i] < 0.3) return;
+    label[i] = k;
+    dist[i] = 0;
+    heap.push(0, i);
+  };
+  persons.slice(0, 4).forEach((p, k) => {
+    const headPx = p.head * L;
+    if (p.oval) {
+      const pts: [number, number][] = [];
+      let cx = 0;
+      let cy = 0;
+      for (let j = 0; j < p.oval.length; j += 2) {
+        cx += p.oval[j] * ow;
+        cy += p.oval[j + 1] * oh;
       }
-      out[y * ow + x] = best <= 0 ? 1 : best >= fade ? 0 : 1 - smoothstep(0, fade, best);
+      cx /= p.oval.length / 2;
+      cy /= p.oval.length / 2;
+      for (let j = 0; j < p.oval.length; j += 2) pts.push([cx + (p.oval[j] * ow - cx) * 0.6, cy + (p.oval[j + 1] * oh - cy) * 0.6]);
+      fillPolygon(pts, ow, oh, (i) => seed(i, k));
+    }
+    const lm = p.pose;
+    if (lm) {
+      const P = (j: number) => [lm[j * 3] * ow, lm[j * 3 + 1] * oh] as const;
+      const vis = (j: number) => lm[j * 3 + 2] > 0.5;
+      const rad = Math.max(1, 0.06 * headPx);
+      for (const [i0, i1] of BONES) if (vis(i0) && vis(i1)) thickLine(P(i0), P(i1), rad, ow, oh, (i) => seed(i, k));
+      if (!p.oval && vis(0)) thickLine(P(0), P(0), Math.max(1, 0.3 * headPx), ow, oh, (i) => seed(i, k));
+    }
+  });
+
+  // Undetected people: face-skin components without any seed.
+  const OTHER = 4;
+  const fs = downsample(faceSkin, w, h, ow, oh);
+  const comp = new Int32Array(n).fill(-1);
+  const queue = new Int32Array(n);
+  const minSize = (0.015 * L) ** 2;
+  for (let s0 = 0; s0 < n; s0++) {
+    if (fs[s0] < 0.5 || comp[s0] !== -1) continue;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = s0;
+    comp[s0] = s0;
+    let seeded = false;
+    while (head < tail) {
+      const i = queue[head++];
+      if (label[i] !== -1) seeded = true;
+      const x = i % ow;
+      const y = (i - x) / ow;
+      for (const j of [x > 0 ? i - 1 : -1, x < ow - 1 ? i + 1 : -1, y > 0 ? i - ow : -1, y < oh - 1 ? i + ow : -1]) {
+        if (j < 0 || comp[j] !== -1 || fs[j] < 0.5) continue;
+        comp[j] = s0;
+        queue[tail++] = j;
+      }
+    }
+    if (seeded || tail < minSize) continue;
+    for (let q = 0; q < tail; q++) seed(queue[q], OTHER);
+  }
+
+  // Dijkstra.
+  const BETA = 30;
+  const GAMMA = 20;
+  const STEPS = [
+    [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+    [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2],
+  ];
+  while (heap.size) {
+    const d0 = heap.topKey();
+    const i = heap.pop();
+    if (d0 > dist[i]) continue; // stale entry
+    const x = i % ow;
+    const y = (i - x) / ow;
+    for (const [dx, dy, len] of STEPS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= ow || ny >= oh) continue;
+      const j = ny * ow + nx;
+      if (a[j] < 0.02) continue; // never cross background
+      const cd = (Math.abs(r[i] - r[j]) + Math.abs(g[i] - g[j]) + Math.abs(b[i] - b[j])) / 3;
+      const nd = d0 + len * (1 + BETA * cd) * (1 + GAMMA * (1 - a[j]));
+      if (nd < dist[j]) {
+        dist[j] = nd;
+        label[j] = label[i];
+        heap.push(nd, j);
+      }
     }
   }
+
+  // One-hot shares, softened over ~2 px, limited to a generous geodesic reach.
+  const reach = persons.slice(0, 4).map((p) => 25 * Math.max(4, p.head * L));
+  const tmp = new Float32Array(n);
+  const ch = new Float32Array(n);
+  const tmp2 = new Float32Array(n);
+  for (let k = 0; k < Math.min(4, persons.length); k++) {
+    for (let i = 0; i < n; i++) {
+      if (label[i] !== k) ch[i] = 0;
+      else ch[i] = 1 - smoothstep(0.8 * reach[k], reach[k], dist[i]);
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      boxMean(ch, ow, oh, 1, tmp2, tmp);
+      ch.set(tmp2);
+    }
+    for (let i = 0; i < n; i++) out[i * 4 + k] = (ch[i] * 255 + 0.5) | 0;
+  }
   return out;
+}
+
+/** Binary min-heap of (key, index) pairs; grows as needed. */
+class Heap {
+  private keys: Float64Array;
+  private vals: Int32Array;
+  size = 0;
+  constructor(cap: number) {
+    this.keys = new Float64Array(Math.max(16, cap));
+    this.vals = new Int32Array(Math.max(16, cap));
+  }
+  topKey(): number {
+    return this.keys[0];
+  }
+  push(k: number, v: number): void {
+    if (this.size === this.keys.length) {
+      const nk = new Float64Array(this.size * 2);
+      nk.set(this.keys);
+      const nv = new Int32Array(this.size * 2);
+      nv.set(this.vals);
+      this.keys = nk;
+      this.vals = nv;
+    }
+    let i = this.size++;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.keys[p] <= k) break;
+      this.keys[i] = this.keys[p];
+      this.vals[i] = this.vals[p];
+      i = p;
+    }
+    this.keys[i] = k;
+    this.vals[i] = v;
+  }
+  pop(): number {
+    const top = this.vals[0];
+    const k = this.keys[--this.size];
+    const v = this.vals[this.size];
+    let i = 0;
+    for (;;) {
+      let c = 2 * i + 1;
+      if (c >= this.size) break;
+      if (c + 1 < this.size && this.keys[c + 1] < this.keys[c]) c++;
+      if (this.keys[c] >= k) break;
+      this.keys[i] = this.keys[c];
+      this.vals[i] = this.vals[c];
+      i = c;
+    }
+    this.keys[i] = k;
+    this.vals[i] = v;
+    return top;
+  }
+}
+
+function fillPolygon(pts: [number, number][], w: number, h: number, fn: (i: number) => void): void {
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs)));
+  const x1 = Math.min(w - 1, Math.ceil(Math.max(...xs)));
+  const y0 = Math.max(0, Math.floor(Math.min(...ys)));
+  const y1 = Math.min(h - 1, Math.ceil(Math.max(...ys)));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (inPolygon(x + 0.5, y + 0.5, pts)) fn(y * w + x);
+}
+
+function thickLine(a: readonly number[], b: readonly number[], rad: number, w: number, h: number, fn: (i: number) => void): void {
+  const x0 = Math.max(0, Math.floor(Math.min(a[0], b[0]) - rad));
+  const x1 = Math.min(w - 1, Math.ceil(Math.max(a[0], b[0]) + rad));
+  const y0 = Math.max(0, Math.floor(Math.min(a[1], b[1]) - rad));
+  const y1 = Math.min(h - 1, Math.ceil(Math.max(a[1], b[1]) + rad));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (segDist(x + 0.5, y + 0.5, a[0], a[1], b[0], b[1]) <= rad) fn(y * w + x);
 }
 
 function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -361,42 +548,6 @@ function inPolygon(x: number, y: number, pts: (readonly number[])[]): boolean {
     if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return inside;
-}
-
-/**
- * Per-person ownership at a reduced size: pose masks averaged down, blurred
- * (3 box passes ~ Gaussian), limited to the person's skeleton surroundings and
- * normalised. Channel k = share of person k; pixels far from every detected person
- * get 0 (other people and background stay untouched).
- */
-export function ownership(masks: Float32Array[], landmarks: Float32Array[], w: number, h: number, ow: number, oh: number, blurRad: number): Uint8Array {
-  const n = ow * oh;
-  const tmp = new Float32Array(n);
-  const tmp2 = new Float32Array(n);
-  const blurred = masks.slice(0, 4).map((m, k) => {
-    const d = downsample(m, w, h, ow, oh);
-    for (let i = 0; i < 3; i++) {
-      boxMean(d, ow, oh, blurRad, tmp2, tmp);
-      d.set(tmp2);
-    }
-    const gate = skeletonGate(landmarks[k], ow, oh);
-    for (let i = 0; i < n; i++) d[i] *= gate[i];
-    return d;
-  });
-  const out = new Uint8Array(n * 4);
-  if (!blurred.length) {
-    // No pose found: treat the whole photo as one person (channel 0).
-    for (let i = 0; i < n; i++) out[i * 4] = 255;
-    return out;
-  }
-  for (let i = 0; i < n; i++) {
-    let sum = 0;
-    for (const b of blurred) sum += b[i];
-    // Full share near a person, fading out over the blur reach.
-    const gate = smoothstep(0.02, 0.12, sum);
-    for (let k = 0; k < blurred.length; k++) out[i * 4 + k] = Math.round((255 * gate * blurred[k][i]) / (sum + 1e-6));
-  }
-  return out;
 }
 
 /** Area-average downsample (any ratio). */
@@ -504,9 +655,9 @@ export interface RefineInput {
   rgba: Uint8ClampedArray;
   person: Float32Array;
   hair: Float32Array;
-  poseMasks: Float32Array[];
-  /** Pose landmarks per person (33 x [x, y, visibility], 0..1 of the image). */
-  landmarks: Float32Array[];
+  /** Face-skin confidence (Selfie Multiclass), for people no detector found. */
+  faceSkin: Float32Array;
+  persons: PersonSeed[];
   keepRaw: boolean;
 }
 
@@ -549,10 +700,10 @@ export function refine(inp: RefineInput): RefineOutput {
   const fbH = blurFusion(I, aH, r1, r2);
   ms.fusion = now() - t;
   t = now();
-  const os = Math.min(1, 256 / L);
+  const os = Math.min(1, 512 / L);
   const ow = Math.max(1, Math.round(w * os));
   const oh = Math.max(1, Math.round(h * os));
-  const own = ownership(inp.poseMasks, inp.landmarks, w, h, ow, oh, Math.max(2, Math.round(ow > oh ? ow * 0.02 : oh * 0.02)));
+  const own = ownershipGeodesic(I, aP, inp.faceSkin, inp.persons, ow, oh);
   ms.own = now() - t;
   return {
     coefPerson: toHalf(cP),

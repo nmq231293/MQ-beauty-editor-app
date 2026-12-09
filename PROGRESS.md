@@ -121,6 +121,13 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Privacy: MediaPipe Tasks 1.x sends usage metrics (not images) to odml.pa.googleapis.com. index.html now has a Content-Security-Policy `connect-src 'self' blob: data:`, so the browser refuses any connection to other servers (checked: fetch and XHR to that endpoint are blocked, own files load) |
 | 2026-12-09 | Hair tab (first user-facing part): opening it prepares the person layer once per photo (progress ring, first-time download note) and then highlights the hair in pink ("Show hair" toggle; person chips when several people are found). Debug adds views People, Edges (person over green), Hair edges, Matte, and Refined on/off (raw model masks). Exports are unaffected (masks are not used by any edit yet) |
 | 2026-12-09 | Version 0.6.0 |
+| 2026-12-09 | Phone test v0.6.0 (14 Pro Max): GPU delegate works; after the first run a photo takes 0.53–0.79 s (pose 54–70 ms, segment 49–77, crops 50–68, refine 273–475). The very first run after the download took 37.5 s (pose 16.2 s, segment 12.3 s: GPU shader compilation on first inference). Long hair (lock-screen photo) covered well; offline works. Group selfie of 3: only 1 person found, and the left and middle women's hair both got her colour |
+| 2026-12-09 | Cause (cloud check on the photo cut from the screenshot): the Pose Landmarker finds 1 of 3 people at confidence 0.5 and 0.3 (its person detector fails on close heads with cut-off bodies); the Face Landmarker finds all 3 faces (0.1–0.2 s on CPU). The v0.6.0 ownership (blurred pose mask x skeleton gate) then spread person 1 over her neighbour's hair |
+| 2026-12-09 | People = faces ∪ poses. Face Landmarker (3.8 MB, numFaces 6) added; a pose joins the face that contains its nose (box + 25%); a face without a pose is kept if the segmenter sees a person at its centre; at most 4 people (largest heads), ordered left to right; the largest head is selected by default. Head crops are placed from the face when there is one |
+| 2026-12-09 | Ownership by geodesic distance (replaces blurred pose masks + skeleton gate): multi-source Dijkstra at 512 px on an 8-connected grid. Seeds: each face oval shrunk to 60 %, visible pose bones (and a nose disc for pose-only people). Step cost = length × (1 + 30 × mean |ΔRGB|) × (1 + 20 × (1 − alpha)); pixels with alpha < 0.02 cannot be crossed. Face-skin components (Selfie Multiclass class 3) that contain no seed become an "other" seed, so an undetected person touching a detected one is not claimed. Seams softened over ~2 px; reach limit 25 head widths. Bug found on the way: distances stored as float32 against float64 heap keys made the stale-entry check drop valid pixels (random holes); distances are now float64 |
+| 2026-12-09 | MediaPipe's CPU path aborts on odd image widths (image_frame.cc `1 == ChannelSize()` check, seen on a 608×1237 PNG): analysis and crop sizes are now multiples of 4 |
+| 2026-12-09 | Debug chip "CPU models" in the Hair tab switches the models between GPU and CPU and prepares the photo again, to compare first-run and steady timings on the phone |
+| 2026-12-09 | Version 0.6.1 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -129,6 +136,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2b | v0.6.1: group photos: people found by face as well as body, each person owns their own hair (geodesic ownership); fix for a crash on odd-sized images; debug CPU/GPU switch |
 | 2026-12-09 | 2b | v0.6.0: person and hair masks (MediaPipe on the phone), refined edges, edge colour decontamination; Hair tab shows the detected hair; third-party connections blocked |
 | 2026-12-09 | 2 | v0.5.10: Meitu brush scale (size 50 = 21 pt), all tools start at 50, faster long Standard pushes |
 | 2026-12-09 | 2 | v0.5.9: brush sizes like Meitu (middle = 25 pt); what you see while dragging is the final shape (no correction on release) |
@@ -182,7 +190,8 @@ Newest first. One line per change, with the phase.
 - The tool row scrolls sideways; in Vietnamese at 428 pt the Restore chip is partly and Reset fully off-screen until scrolled.
 - Phase 2b: the pose model can give a person a neighbour's arm. In IMG_6676 it places the main person's right wrist (visibility 0.95) on the other person's phone hand, so that hand and phone count as his. No geometric rule can undo a confident landmark; the mask brush (Phase 5) is the fix.
 - Phase 2b: dark hair on a dark background (IMG_6680 top) stays soft at the edge: the guided filter needs colour contrast. Long or curly hair on a busy background is untested in the cloud (no such photo); test on the phones.
-- Phase 2b: hair far outside the head disc (> ~1.4 head widths from the head centre, not near the shoulders) gets no owner and would be skipped by hair tools.
+- Phase 2b: at most 4 people get their own channel (largest heads); more people count as background. Faces smaller than the Face Landmarker's short-range detector can see are found only through the pose model.
+- Phase 2b: first GPU run after the models load took 37.5 s on the 14 Pro Max (shader compilation). To check after a full app restart, and against the CPU path (debug chip).
 - Phase 2b timing in the cloud (CPU WASM, 2-core VM): pose 0.5–0.65 s, segmentation 0.6–0.9 s, each crop 0.55–0.75 s, refine 1.0–1.15 s (worker). Phone numbers pending (debug line in the Hair tab).
 - Cloud tests: headless Chrome needs `--enable-unsafe-swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --disable-vulkan-fallback-to-gl-for-testing` for WebGPU canvases to show and read back (other flag sets render black). Frame times there are software rendering and say nothing about the phones.
 
@@ -206,6 +215,8 @@ Photos: IMG_6676 (two people, one half outside the frame), IMG_6680 (close-up, d
 
 Not testable here: Safari's MediaPipe GPU delegate, phone timings, long/curly hair on busy backgrounds, multi-person chips with a real group photo.
 
+v0.6.1 cloud checks: group selfie cut from the phone screenshot: 3 faces, 3 people, People view shows one colour per person, each person's hair isolated in Hair edges (two heads were already pink in the source, so their long hair is under-detected there; not an app issue). IMG_6676: the half-visible person's head and hair are no longer claimed (other-person seed); their phone hand still is. Footballer: 1 person from the pose. Odd sizes 608×1237, 1237×608, 1001×1333, 333×777 run on CPU (crashed before).
+
 ### Phase 2b part 1 – iPhone checklist (v0.6.0)
 
 Turn debug on (tap the version 5 times) to see the timing line in the Hair tab and the `[vision]` line in eruda.
@@ -218,7 +229,7 @@ Turn debug on (tap the version 5 times) to see the timing line in the Hair tab a
 | `[vision]` line: GPU or CPU delegate | | |
 | Long hair, curly hair, hair on a busy background (wife's photos): pink covers the hair, little outside it | | |
 | Edges view: no light or dark rim around hair and shoulders | | |
-| Group photo: one chip per person; tapping a chip moves the pink to that person's hair | | |
+| Group photo: one chip per person; tapping a chip moves the pink to that person's hair | | v0.6.0 fail: 1 person found; v0.6.1 to test |
 | Brushes, HDR and export still work as before | | |
 
 ### Phase 2 session 1 – cloud workspace (headless Chrome, SwiftShader WebGPU), v0.5.0, 2026-12-09

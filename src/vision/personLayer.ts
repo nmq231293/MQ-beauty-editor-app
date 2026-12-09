@@ -6,14 +6,16 @@ import type { Photo } from '../editor/photo';
 import type { RefineInput, RefineOutput } from './refine';
 import type { RefineResponse } from '../workers/refine.worker';
 import { detect, type PersonInfo } from './detect';
-import { fallBackToCpu, loadVision, visionCached } from './models';
+import { fallBackToCpu, loadVision, resetVision, visionCached } from './models';
 
 export interface PersonLayer {
   /** Analysis size of every mask texture. */
   w: number;
   h: number;
-  /** Detected people, largest first (index = ownership channel). */
+  /** Detected people, left to right (index = ownership channel). */
   persons: PersonInfo[];
+  /** The person selected by default (largest head). */
+  primary: number;
   maps: RefineOutput;
   delegate: 'GPU' | 'CPU';
   ms: Record<string, number>;
@@ -41,6 +43,12 @@ const preps = new WeakMap<Photo, Prep>();
 let keepRaw = false;
 export function setKeepRawMasks(on: boolean): void {
   keepRaw = on;
+}
+
+/** Switch the models between GPU and CPU (debug): forget the photo's layer and the models. */
+export async function restartPersonLayer(photo: Photo): Promise<void> {
+  preps.delete(photo);
+  await resetVision();
 }
 
 /** Start (or join) the preparation for a photo. A failed run is forgotten so it can be retried. */
@@ -97,7 +105,7 @@ async function run(photo: Photo, emit: (p: PrepProgress) => void): Promise<Perso
   }
   const tDetect = performance.now();
   at('refine', 0);
-  const input: RefineInput = { w: raw.w, h: raw.h, rgba: raw.rgba, person: raw.person, hair: raw.hair, poseMasks: raw.poseMasks, landmarks: raw.persons.map((p) => p.landmarks), keepRaw };
+  const input: RefineInput = { w: raw.w, h: raw.h, rgba: raw.rgba, person: raw.person, hair: raw.hair, faceSkin: raw.faceSkin, persons: raw.persons.map(({ pose, oval, head }) => ({ pose, oval, head })), keepRaw };
   const maps = await refineInWorker(input);
   at('refine', 1);
   const ms: Record<string, number> = {
@@ -109,10 +117,10 @@ async function run(photo: Photo, emit: (p: PrepProgress) => void): Promise<Perso
   };
   const r = (v: number) => Math.round(v);
   console.info(
-    `[vision] ${models.delegate} delegate, ${raw.persons.length} people, ${raw.crops} crops, ${raw.w}x${raw.h}: ` +
+    `[vision] ${models.delegate} delegate, ${raw.persons.length} people (${raw.faces} faces, ${raw.poses} poses), ${raw.crops} crops, ${raw.w}x${raw.h}: ` +
       `load ${r(ms.load)} ms${downloading ? ' (downloaded)' : ''}, pose ${r(ms.pose)}, segment ${r(ms.segment)}, crops ${r(ms.crops)}, refine ${r(ms.refine)}, total ${r(ms.total)} ms`,
   );
-  return { w: raw.w, h: raw.h, persons: raw.persons, maps, delegate: models.delegate, ms };
+  return { w: raw.w, h: raw.h, persons: raw.persons, primary: raw.primary, maps, delegate: models.delegate, ms };
 }
 
 function refineInWorker(input: RefineInput): Promise<RefineOutput> {
@@ -127,7 +135,7 @@ function refineInWorker(input: RefineInput): Promise<RefineOutput> {
       worker.terminate();
       reject(new Error(e.message || 'refine worker failed'));
     };
-    const transfer = [input.rgba.buffer, input.person.buffer, input.hair.buffer, ...input.poseMasks.map((m) => m.buffer)];
+    const transfer = [input.rgba.buffer, input.person.buffer, input.hair.buffer, input.faceSkin.buffer];
     worker.postMessage(input, transfer as Transferable[]);
   });
 }

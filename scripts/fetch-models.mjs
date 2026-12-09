@@ -1,6 +1,6 @@
-// Puts the on-device AI files into public/ before dev/build (git-ignored, ~41 MB):
+// Puts the on-device AI files into public/ before dev/build (git-ignored, ~45 MB):
 //   public/mediapipe/<version>/  MediaPipe Tasks Vision WASM runtime (from node_modules)
-//   public/models/               Pose Landmarker (full) and Selfie Multiclass models (Google)
+//   public/models/               Pose Landmarker (full), Face Landmarker, Selfie Multiclass (Google)
 // MODELS_SRC=<dir> copies the models from a local folder instead of downloading.
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +16,11 @@ const MODELS = [
     file: 'pose_landmarker_full.task',
     url: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task',
     sha256: '4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad',
+  },
+  {
+    file: 'face_landmarker.task',
+    url: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task',
+    sha256: '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff',
   },
   {
     file: 'selfie_multiclass_256x256.tflite',

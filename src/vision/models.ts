@@ -1,11 +1,13 @@
-// On-device AI models: MediaPipe Pose Landmarker (full) and Selfie Multiclass segmenter.
+// On-device AI models: MediaPipe Pose Landmarker (full), Face Landmarker and Selfie
+// Multiclass segmenter.
 // Files come from our own origin (scripts/fetch-models.mjs) and are kept in the Cache
 // API after the first download, so detection works offline. The runtime is given blob
 // URLs of the cached bytes, so it never depends on the service worker being active.
-import type { ImageSegmenter, PoseLandmarker } from '@mediapipe/tasks-vision';
+import type { FaceLandmarker, ImageSegmenter, PoseLandmarker } from '@mediapipe/tasks-vision';
 
 export interface VisionModels {
   pose: PoseLandmarker;
+  face: FaceLandmarker;
   seg: ImageSegmenter;
   delegate: 'GPU' | 'CPU';
 }
@@ -24,6 +26,7 @@ const ASSETS = {
   loader: { url: `${WASM_DIR}vision_wasm_internal.js`, bytes: 340_000 },
   wasm: { url: `${WASM_DIR}vision_wasm_internal.wasm`, bytes: 14_940_000 },
   pose: { url: `${BASE}models/pose_landmarker_full.task`, bytes: 9_400_000 },
+  face: { url: `${BASE}models/face_landmarker.task`, bytes: 3_760_000 },
   seg: { url: `${BASE}models/selfie_multiclass_256x256.tflite`, bytes: 16_370_000 },
 } satisfies Record<string, Asset>;
 
@@ -47,13 +50,20 @@ export function loadVision(onProgress: LoadProgress): Promise<VisionModels> {
 
 /** The GPU delegate started but failed while running: reload everything on the CPU. */
 export async function fallBackToCpu(onProgress: LoadProgress): Promise<VisionModels> {
+  await resetVision();
+  cpuOnly = true;
+  return loadVision(onProgress);
+}
+
+/** Close the models (next use loads them again, e.g. after switching GPU/CPU). */
+export async function resetVision(): Promise<void> {
   const old = loading;
   loading = null;
-  cpuOnly = true;
+  cpuOnly = false;
   const m = await old?.catch(() => null);
   m?.pose.close();
+  m?.face.close();
   m?.seg.close();
-  return loadVision(onProgress);
 }
 
 /** True when every model file is already stored on the phone. */
@@ -99,10 +109,12 @@ async function load(onProgress: LoadProgress): Promise<VisionModels> {
   const wasmUrl = URL.createObjectURL(new Blob([bytes.get(ASSETS.wasm)!], { type: 'application/wasm' }));
   const fileset = { wasmLoaderPath: loaderUrl, wasmBinaryPath: wasmUrl };
   const poseBytes = new Uint8Array(bytes.get(ASSETS.pose)!);
+  const faceBytes = new Uint8Array(bytes.get(ASSETS.face)!);
   const segBytes = new Uint8Array(bytes.get(ASSETS.seg)!);
 
   const create = async (delegate: 'GPU' | 'CPU'): Promise<VisionModels> => {
     let pose: PoseLandmarker | null = null;
+    let face: FaceLandmarker | null = null;
     try {
       pose = await vision.PoseLandmarker.createFromOptions(fileset, {
         baseOptions: { modelAssetBuffer: poseBytes, delegate },
@@ -112,15 +124,23 @@ async function load(onProgress: LoadProgress): Promise<VisionModels> {
         minPosePresenceConfidence: 0.4,
         outputSegmentationMasks: true,
       });
+      face = await vision.FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetBuffer: faceBytes, delegate },
+        runningMode: 'IMAGE',
+        numFaces: 6,
+        minFaceDetectionConfidence: 0.5,
+        minFacePresenceConfidence: 0.5,
+      });
       const seg = await vision.ImageSegmenter.createFromOptions(fileset, {
         baseOptions: { modelAssetBuffer: segBytes, delegate },
         runningMode: 'IMAGE',
         outputConfidenceMasks: true,
         outputCategoryMask: false,
       });
-      return { pose, seg, delegate };
+      return { pose, face, seg, delegate };
     } catch (err) {
       pose?.close();
+      face?.close();
       throw err;
     }
   };
@@ -181,7 +201,7 @@ function mime(url: string): string {
 }
 
 /** Test hook: localStorage be.visionCpu = 1 runs the models on the CPU. */
-function forceCpu(): boolean {
+export function forceCpu(): boolean {
   try {
     return localStorage.getItem('be.visionCpu') === '1';
   } catch {

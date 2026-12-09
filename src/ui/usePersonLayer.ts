@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Photo } from '../editor/photo';
-import { preparePersonLayer, type PersonLayer, type PrepProgress } from '../vision/personLayer';
+import { preparePersonLayer, restartPersonLayer, type PersonLayer, type PrepProgress } from '../vision/personLayer';
 import { VisionError } from '../vision/models';
 
 export interface PersonLayerState {
@@ -8,6 +8,8 @@ export interface PersonLayerState {
   progress: PrepProgress | null;
   error: 'offline' | 'download' | 'init' | 'failed' | null;
   retry: () => void;
+  /** Debug: drop the layer and the models and prepare again (after a GPU/CPU switch). */
+  restart: () => void;
 }
 
 /** Prepares the photo's person layer once `want` turns true; keeps it for the photo. */
@@ -39,5 +41,10 @@ export function usePersonLayer(photo: Photo, want: boolean): PersonLayerState {
   }, [photo, started, attempt]);
 
   const retry = useCallback(() => setAttempt((a) => a + 1), []);
-  return { layer, progress: layer ? null : progress, error, retry };
+  const restart = useCallback(() => {
+    setLayer(null);
+    setProgress(null);
+    void restartPersonLayer(photo).then(() => setAttempt((a) => a + 1));
+  }, [photo]);
+  return { layer, progress: layer ? null : progress, error, retry, restart };
 }

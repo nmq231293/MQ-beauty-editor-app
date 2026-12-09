@@ -81,6 +81,10 @@ export function Editor({ photo, onClose }: Props) {
   const [refined, setRefined] = useState(true);
   setKeepRawMasks(debug); // raw masks are kept only for the debug comparison
   const people = usePersonLayer(photo, tab === 'hair');
+  // Select the most prominent person when the layer arrives.
+  useEffect(() => {
+    if (people.layer) setPerson(people.layer.primary);
+  }, [people.layer]);
   const maskData = useMemo<MaskData | null>(() => {
     const l = people.layer;
     if (!l) return null;

@@ -182,5 +182,6 @@
   "hair.view.hairEdges": "Viền tóc",
   "hair.view.matte": "Mặt nạ",
   "hair.refined": "Đã làm mịn",
-  "hair.debugTimes": "{d} · {n} người · {total} ms (tải {load}, dáng {pose}, phân vùng {seg}, cắt {crops}, làm mịn {refine})"
+  "hair.debugTimes": "{d} · {n} người · {total} ms (tải {load}, dáng {pose}, phân vùng {seg}, cắt {crops}, làm mịn {refine})",
+  "hair.cpu": "Mô hình CPU"
 }
