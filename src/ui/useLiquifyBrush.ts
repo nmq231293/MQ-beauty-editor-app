@@ -11,8 +11,8 @@ export interface BrushSettings {
   size: number; // 1..100
 }
 
-/** Brush radius on screen (CSS px): 10..70, independent of zoom (zoom in for fine work). */
-export const ringRadiusCss = (size: number) => 10 + size * 0.6;
+/** Brush radius on screen (CSS px): 8..42, 25 at the middle (like Meitu's), independent of zoom. */
+export const ringRadiusCss = (size: number) => 8 + size * 0.34;
 
 /** Dab spacing as a fraction of the radius. */
 const SPACING = 0.2;
@@ -37,8 +37,6 @@ const CLASSIC_MAX_REACH_L = 0.2;
 const CLASSIC_MAX_MOVE = 0.35;
 /** Classic follows the finger with a short lag (time constant, s) and glides on after it stops. */
 const CLASSIC_EASE = 0.07;
-/** Push strokes relax into their smoothed shape over this time (ms) after the finger lifts. */
-const SETTLE_MS = 220;
 /** Enlarge/Shrink amount: first dab, per dab while moving, per second while held. */
 const FIRST_AMOUNT = 0.04;
 const MOVE_AMOUNT = 0.01;
@@ -81,7 +79,6 @@ export function useLiquifyBrush(
     ax: 0,
     ay: 0,
     finishing: false,
-    settleRaf: 0,
   });
 
   return useMemo<BrushHandlers>(() => {
@@ -89,6 +86,7 @@ export function useLiquifyBrush(
     const s = state.current;
 
     const redraw = () => {
+      liq.refresh();
       const d = display();
       d?.setLayers(engine.layers());
       d?.requestFrame();
@@ -128,25 +126,9 @@ export function useLiquifyBrush(
       }
     };
 
-    /** After a push stroke: ease the field into its smoothed shape. */
-    const startSettle = () => {
-      cancelAnimationFrame(s.settleRaf);
-      const t0 = performance.now();
-      const step = (t: number) => {
-        const u = Math.min(1, (t - t0) / SETTLE_MS);
-        if (!liq.settleFrame(1 - (1 - u) ** 3)) return;
-        redraw();
-        if (u < 1) s.settleRaf = requestAnimationFrame(step);
-      };
-      s.settleRaf = requestAnimationFrame(step);
-    };
-
     const commit = () => {
       const stroke = liq.end();
-      if (stroke) {
-        onStrokeRef.current(stroke);
-        if (stroke.tool === 'push' || stroke.tool === 'classic-push') startSettle();
-      }
+      if (stroke) onStrokeRef.current(stroke);
       redraw();
     };
 

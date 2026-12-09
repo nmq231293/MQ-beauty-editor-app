@@ -108,6 +108,8 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Version 0.5.7 |
 | 2026-12-09 | User comparison v0.5.7 vs Meitu (recordings): Meitu catches the shoulder even when the drag starts on the background above it, the shape keeps moving smoothly after the finger, and it looks "corrected" after the push. Changes: (1) Classic Push reach grows with the drag: the moving area is 0.5 × drag, between 1 and 2 brush radii (max 0.2 of the photo's long side for speed); the move stays ≤ 0.35 of that area (fold-free). (2) Classic follows the finger with a 70 ms ease and glides to the final position after the finger lifts (stroke committed when it arrives). (3) Every Push stroke "settles" on release: the stroke's change (field − field before the stroke) is blurred with a Gaussian of 0.3 × radius (3 box blurs) and the screen eases into it over 220 ms; replays apply the same smoothing, so undo/redo stays bit-identical. Edge-aware pushing (move the person's outline, not the background) needs the person mask from Phase 2b |
 | 2026-12-09 | Version 0.5.8 |
+| 2026-12-09 | User test v0.5.8: much better, but (a) our size 25 ≈ Meitu's middle size, so large sizes bend the whole picture; (b) the shape shown while dragging was the unsmoothed one and jumped to the settled one on release ("over-edited, then corrected itself"). v0.5.9: brush radius 8-42 pt (25 pt at the middle); the settle smoothing is applied live: push dabs write into a raw buffer and the screen shows base + blur(raw − base) every frame over the same box and radius a replay uses, so preview, final and replay are bit-identical (harness: 0 difference for Standard and Classic). The 220 ms settle animation is gone; Classic keeps its eased follow and glide |
+| 2026-12-09 | Version 0.5.9 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -116,6 +118,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2 | v0.5.9: brush sizes like Meitu (middle = 25 pt); what you see while dragging is the final shape (no correction on release) |
 | 2026-12-09 | 2 | v0.5.8: Classic Push reach grows with the drag, eased follow and glide, push strokes settle smoothly after release |
 | 2026-12-09 | 2 | v0.5.7: Reset next to undo/redo; gentler, fold-free pushes (Meitu-like); smaller brush range |
 | 2026-12-09 | 2 | v0.5.6: controls start below iOS's status-bar band; no Strength slider (fixed amounts, per-stroke cap); Restore works at once; Reset as a floating pill on the photo |
@@ -207,6 +210,8 @@ User report with a screen recording: everything works smoothly on both phones, a
 | v0.5.7: Reset in the top bar works per tab and is greyed out when nothing to reset; several Classic pushes on a shoulder or jaw change the shape gradually without tearing; brush size range feels right | | |
 | v0.5.7: better, but Meitu smoother: catches the shoulder from a background start, glides after the finger, corrects the shape (user recordings) | | Seen |
 | v0.5.8: long Classic drag started above the shoulder moves the shoulder; shape glides after the finger and settles; no tearing after many pushes; still 30+ fps while dragging | | |
+| v0.5.8: much better; size too big (our 25 ≈ Meitu 50); preview differs from final and "corrects itself" on release | | Seen |
+| v0.5.9: size 50 feels like Meitu's middle; no change in shape when the finger lifts; Standard long strokes stay smooth (fps) | | |
 | v0.5.2: Push → Classic: drag moves the area under the dashed circle smoothly, stops at ~0.9 × circle size, one undo per drag; Standard unchanged; choice remembered | | |
 
 Cloud check of v0.5.2: Classic strokes mixed into the 25-stroke replay test stay bit-identical (live vs replay, undo/redo via snapshots); UI drag shows the dashed start circle, line and finger circle (VI).

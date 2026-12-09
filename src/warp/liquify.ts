@@ -9,6 +9,9 @@
 // finger has moved from the start. Restore is offered as Standard only (UI choice).
 // Push uses q = p - w(r)·v with w = (1 - r²)²: max |dw/dr| = 1.54/R, so a push stays
 // fold-free while |v| < 0.65 R (the brush caps keep it well below that).
+// Push strokes are smoothed ("settled"): what the stroke changed is blurred, so bends
+// relax. The settled shape is what the screen shows while drawing too, so the preview
+// equals the result: dabs go into a raw buffer, the field shown is base + blur(raw - base).
 // Strokes are stored as data (their dabs), so the field can be rebuilt exactly for
 // undo/redo; a snapshot of the field is kept every SNAPSHOT_EVERY strokes.
 import { WarpField, sampleInto } from './field';
@@ -30,7 +33,7 @@ export interface LiquifyStroke {
 /** Grid cells per L unit (1024 = ~2.5 working px per cell at 2560 px). */
 export const LIQUIFY_GRID = 1024;
 const SNAPSHOT_EVERY = 20;
-/** Push strokes are smoothed when they end ("settle"): Gaussian sigma as a fraction of the radius. */
+/** Push smoothing ("settle"): Gaussian sigma as a fraction of the radius. */
 const SETTLE_SIGMA = 0.3;
 const MAX_SNAPSHOTS = 4;
 
@@ -48,9 +51,13 @@ export class LiquifyLayer {
   private base: Float32Array | null = null;
   private applied: readonly LiquifyStroke[] = [];
   private snapshots = new Map<number, { last: LiquifyStroke; data: Float32Array }>();
-  private live: { tool: StrokeKind; radius: number; dabs: number[]; box: Box | null } | null = null;
-  /** Settle animation after a push stroke: field region goes from `from` to `to`. */
-  private anim: { box: Box; from: Float32Array; to: Float32Array } | null = null;
+  /** Live push stroke: unsettled result (dabs write here; `prev` mirrors it while drawing). */
+  private raw: Float32Array | null = null;
+  /**
+   * box: area of the stroke's current dabs (what the final settle covers, as in a replay);
+   * all/maxR: everything touched while drawing (Classic moves its circle); stale: preview out of date.
+   */
+  private live: { tool: StrokeKind; radius: number; dabs: number[]; box: Box | null; all: Box | null; maxR: number; stale: boolean } | null = null;
   private tmp: [number, number] = [0, 0];
   /** Time spent in dabs (ms), for the debug overlay. */
   dabTimes: number[] = [];
@@ -72,11 +79,14 @@ export class LiquifyLayer {
 
   begin(tool: StrokeKind, radius: number): void {
     this.cancel();
-    this.finishSettle();
     radius = Math.fround(radius);
     this.base ??= new Float32Array(this.field.data.length);
     this.base.set(this.field.data);
-    this.live = { tool, radius, dabs: [], box: null };
+    if (isPush(tool)) {
+      this.raw ??= new Float32Array(this.field.data.length);
+      this.raw.set(this.field.data);
+    }
+    this.live = { tool, radius, dabs: [], box: null, all: null, maxR: radius, stale: false };
   }
 
   /** Apply one dab of the live stroke and record it. */
@@ -90,8 +100,11 @@ export class LiquifyLayer {
     a = Math.fround(a);
     b = Math.fround(b);
     s.dabs.push(x, y, a, b);
-    s.box = union(s.box, this.box(s.radius, x, y));
-    this.apply(s.tool, s.radius, x, y, a, b);
+    const box = this.box(s.radius, x, y);
+    s.box = union(s.box, box);
+    s.all = union(s.all, box);
+    s.stale = true;
+    this.apply(s.tool, s.radius, x, y, a, b, this.target(s.tool));
     const ms = performance.now() - t0;
     this.dabTimes.push(ms);
     if (this.dabTimes.length > 120) this.dabTimes.shift();
@@ -114,18 +127,22 @@ export class LiquifyLayer {
     // Restore what the previous move touched (its radius may have been larger).
     const box = union(s.box, this.box(s.radius, x0, y0));
     s.box = this.box(s.radius, x0, y0);
+    const tgt = this.target(s.tool);
     if (box) {
       const [bx0, by0, bx1, by1] = box;
       const fw = this.field.fw;
       const len = (bx1 - bx0 + 1) * 2;
       for (let j = by0, o = (by0 * fw + bx0) * 2; j <= by1; j++, o += fw * 2) {
         const row = this.base.subarray(o, o + len);
-        this.field.data.set(row, o);
+        tgt.set(row, o);
         this.prev.set(row, o);
       }
     }
+    s.all = union(s.all, box);
+    s.maxR = Math.max(s.maxR, s.radius);
+    s.stale = true;
     s.dabs = [x0, y0, vx, vy];
-    this.apply(s.tool, s.radius, x0, y0, vx, vy);
+    this.apply(s.tool, s.radius, x0, y0, vx, vy, tgt);
     this.dabTimes.push(performance.now() - t0);
     if (this.dabTimes.length > 120) this.dabTimes.shift();
   }
@@ -140,39 +157,31 @@ export class LiquifyLayer {
       return null;
     }
     const stroke: LiquifyStroke = { tool: s.tool, radius: s.radius, dabs: new Float32Array(s.dabs) };
-    if (isPush(stroke.tool) && s.box && this.base) {
-      // Keep the unsmoothed result on screen and animate to the settled one.
-      const box = this.settleBox(s.box, stroke.radius);
-      const from = this.readBox(box);
-      this.settle(box, stroke.radius, this.base);
-      this.anim = { box, from, to: this.readBox(box) };
-      this.writeBox(box, from, this.field.data);
+    if (isPush(stroke.tool)) {
+      // Final shape = the last preview (same raw, same radius); make `prev` follow it.
+      this.refreshLive(s);
+      if (s.all) this.copyToPrev(this.settleBox(s.all, s.maxR));
     }
     this.applied = [...this.applied, stroke];
     this.maybeSnapshot();
     return stroke;
   }
 
-  /** Settle animation frame, t in [0, 1] (eased by the caller). Returns false when there is none. */
-  settleFrame(t: number): boolean {
-    const a = this.anim;
-    if (!a) return false;
-    if (t >= 1) {
-      this.finishSettle();
-      return true;
-    }
-    const mix = new Float32Array(a.from.length);
-    for (let i = 0; i < mix.length; i++) mix[i] = a.from[i] + (a.to[i] - a.from[i]) * t;
-    this.writeBox(a.box, mix, this.field.data);
-    return true;
+  /** Update the shown field from the raw push stroke (call once per frame). */
+  refresh(): void {
+    const s = this.live;
+    if (s && s.stale && isPush(s.tool)) this.refreshLive(s);
   }
 
-  /** Jump to the end of a settle animation (new stroke, undo, export). */
-  finishSettle(): void {
-    const a = this.anim;
-    if (!a) return;
-    this.anim = null;
-    this.writeBox(a.box, a.to, this.field.data);
+  private refreshLive(s: NonNullable<LiquifyLayer['live']>): void {
+    if (!this.raw || !this.base) return;
+    s.stale = false;
+    if (!s.all || !s.box) return;
+    // Drop the previous preview, then settle exactly as a replay will (same box, same radius).
+    const area = this.settleBox(s.all, s.maxR);
+    this.writeRegion(area, this.raw, this.field.data);
+    this.field.markDirty(area[0], area[1], area[2], area[3]);
+    this.settle(this.settleBox(s.box, s.radius), s.radius, this.base);
   }
 
   /** Drop the live stroke (second finger came down): restore the field. */
@@ -182,6 +191,7 @@ export class LiquifyLayer {
     if (this.base) {
       this.field.data.set(this.base);
       this.prev.set(this.base);
+      this.raw?.set(this.base);
       this.field.markAllDirty();
     }
   }
@@ -203,7 +213,6 @@ export class LiquifyLayer {
       this.applied = target;
       return false;
     }
-    this.finishSettle();
     if (k < cur.length) {
       // Roll back to the best snapshot at or below k, else to zero.
       let start = 0;
@@ -223,9 +232,13 @@ export class LiquifyLayer {
       }
       for (let j = 0; j < d.length; j += 4) {
         box = union(box, this.box(s.radius, d[j], d[j + 1]));
-        this.apply(s.tool, s.radius, d[j], d[j + 1], d[j + 2], d[j + 3]);
+        this.apply(s.tool, s.radius, d[j], d[j + 1], d[j + 2], d[j + 3], this.field.data);
       }
-      if (isPush(s.tool) && box) this.settle(this.settleBox(box, s.radius), s.radius, this.base!);
+      if (isPush(s.tool) && box) {
+        const b = this.settleBox(box, s.radius);
+        this.settle(b, s.radius, this.base!);
+        this.copyToPrev(b);
+      }
       this.applied = target.slice(0, i + 1);
       this.maybeSnapshot();
     }
@@ -237,8 +250,7 @@ export class LiquifyLayer {
   private maybeSnapshot(): void {
     const c = this.applied.length;
     if (c === 0 || c % SNAPSHOT_EVERY !== 0 || this.snapshots.has(c)) return;
-    // `prev` always holds the final field (the field itself may be mid-settle animation).
-    this.snapshots.set(c, { last: this.applied[c - 1], data: this.prev.slice() });
+    this.snapshots.set(c, { last: this.applied[c - 1], data: this.field.data.slice() });
     if (this.snapshots.size > MAX_SNAPSHOTS) this.snapshots.delete(Math.min(...this.snapshots.keys()));
   }
 
@@ -277,24 +289,19 @@ export class LiquifyLayer {
         f.data[o + 1] = base[o + 1] + dy[j * w + i];
       }
     }
-    this.copyToPrev(b);
     f.markDirty(b[0], b[1], b[2], b[3]);
   }
 
-  private readBox(b: Box): Float32Array {
+  /** Copy a region of `src` into `dst` (both full-field arrays). */
+  private writeRegion(b: Box, src: Float32Array, dst: Float32Array): void {
     const { fw } = this.field;
-    const w = (b[2] - b[0] + 1) * 2;
-    const out = new Float32Array(w * (b[3] - b[1] + 1));
-    for (let j = b[1], k = 0; j <= b[3]; j++, k += w) out.set(this.field.data.subarray((j * fw + b[0]) * 2, (j * fw + b[0]) * 2 + w), k);
-    return out;
+    const len = (b[2] - b[0] + 1) * 2;
+    for (let j = b[1], o = (b[1] * fw + b[0]) * 2; j <= b[3]; j++, o += fw * 2) dst.set(src.subarray(o, o + len), o);
   }
 
-  /** Write a region into `dst` (the field) and mark it for upload; `prev` is not touched. */
-  private writeBox(b: Box, src: Float32Array, dst: Float32Array): void {
-    const { fw } = this.field;
-    const w = (b[2] - b[0] + 1) * 2;
-    for (let j = b[1], k = 0; j <= b[3]; j++, k += w) dst.set(src.subarray(k, k + w), (j * fw + b[0]) * 2);
-    this.field.markDirty(b[0], b[1], b[2], b[3]);
+  /** Array the live dabs write into: the raw buffer for push, else the field. */
+  private target(kind: StrokeKind): Float32Array {
+    return isPush(kind) && this.raw ? this.raw : this.field.data;
   }
 
   private copyToPrev(b: Box): void {
@@ -315,12 +322,11 @@ export class LiquifyLayer {
     return x0 > x1 || y0 > y1 ? null : [x0, y0, x1, y1];
   }
 
-  private apply(kind: StrokeKind, radius: number, cx: number, cy: number, a: number, b: number): void {
+  private apply(kind: StrokeKind, radius: number, cx: number, cy: number, a: number, b: number, cur: Float32Array): void {
     // A Classic stroke is one Standard dab, re-applied from the stroke's start state.
     const tool = kind.startsWith('classic-') ? (kind.slice(8) as LiquifyTool) : (kind as LiquifyTool);
     const f = this.field;
     const { n, fw, fh } = f;
-    const cur = f.data;
     const prev = this.prev;
     const R = radius;
     const R2 = R * R;
