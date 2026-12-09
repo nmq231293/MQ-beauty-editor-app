@@ -51,9 +51,10 @@
 html, body, #root { height: 100%; margin: 0; }
 /* No double-tap page zoom (pinch is blocked in src/pwa/zoomGuard.ts). */
 html, body { touch-action: manipulation; }
-/* The page itself never scrolls: pin it so iOS cannot rubber-band the whole app
-   when a swipe starts on a bar. Only inner panels scroll. */
-html, body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; }
+/* The page itself never scrolls; only inner panels do. No position: fixed here: in
+   the home-screen app iOS sizes fixed boxes to a shorter viewport (v0.5.1 left a gap
+   at the bottom). Swipes on non-scrolling areas are stopped in src/pwa/zoomGuard.ts. */
+html, body { overflow: hidden; overscroll-behavior: none; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -719,6 +720,21 @@ svg { flex-shrink: 0; }
 .panel-hint { margin: 0; padding: 0 16px; }
 .debug-box { display: flex; flex-direction: column; gap: 8px; border-top: 1px dashed var(--border); padding-top: 8px; }
 .debug-box > p { margin: 0; padding: 0 16px; }
+
+/* Classic push: dashed circle where the stroke started, joined to the finger. */
+.brush-ring.anchor { border-style: dashed; }
+.brush-line {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: none;
+  height: 0;
+  border-top: 1.5px solid rgb(255 255 255 / 0.9);
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.5));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.segmented.small { margin: 0 16px; }
 
 /* Bars only take taps: a swipe on them must not pan anything (iOS page bounce). */
 .editor-bar, .toolbar { touch-action: none; }

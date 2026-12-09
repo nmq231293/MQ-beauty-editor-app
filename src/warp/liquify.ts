@@ -2,15 +2,23 @@
 // backward map q(p) inside the brush circle, composed with the field so far:
 //   D'(p) = q(p) - p + D(q(p))
 // (the output at p now shows what the old output showed at q). Restore fades D to 0.
+// Push has two styles: Standard (dabs along the finger's path, effect builds up) and
+// Classic (one grab-and-move per stroke: the circle where the finger came down is
+// dragged by the whole start->finger vector, re-applied on every move).
 // Strokes are stored as data (their dabs), so the field can be rebuilt exactly for
 // undo/redo; a snapshot of the field is kept every SNAPSHOT_EVERY strokes.
 import { WarpField, sampleInto } from './field';
 
 export type LiquifyTool = 'push' | 'bloat' | 'pinch' | 'restore';
 export const LIQUIFY_TOOLS: LiquifyTool[] = ['push', 'bloat', 'pinch', 'restore'];
+export type PushStyle = 'standard' | 'classic';
+/** What a stroke stores: a tool, with Classic push as its own kind. */
+export type StrokeKind = LiquifyTool | 'classic';
+/** Classic drags stop at this fraction of the radius (beyond it the warp would fold). */
+export const CLASSIC_MAX_DRAG = 0.9;
 
 export interface LiquifyStroke {
-  readonly tool: LiquifyTool;
+  readonly tool: StrokeKind;
   /** Brush radius, L units. */
   readonly radius: number;
   /** 4 floats per dab: x, y (L units), then push vector (dx, dy) or (amount, 0). */
@@ -36,7 +44,7 @@ export class LiquifyLayer {
   private base: Float32Array | null = null;
   private applied: readonly LiquifyStroke[] = [];
   private snapshots = new Map<number, { last: LiquifyStroke; data: Float32Array }>();
-  private live: { tool: LiquifyTool; radius: number; dabs: number[] } | null = null;
+  private live: { tool: StrokeKind; radius: number; dabs: number[] } | null = null;
   private tmp: [number, number] = [0, 0];
   /** Time spent in dabs (ms), for the debug overlay. */
   dabTimes: number[] = [];
@@ -56,7 +64,7 @@ export class LiquifyLayer {
 
   // ---- live stroke ----
 
-  begin(tool: LiquifyTool, radius: number): void {
+  begin(tool: StrokeKind, radius: number): void {
     this.cancel();
     radius = Math.fround(radius);
     this.base ??= new Float32Array(this.field.data.length);
@@ -81,11 +89,45 @@ export class LiquifyLayer {
     if (this.dabTimes.length > 120) this.dabTimes.shift();
   }
 
+  /**
+   * Classic push: the stroke is one move of the circle at (x0, y0) by (vx, vy).
+   * Each call replaces the previous move: restore that circle from the stroke's start
+   * state, then apply the new one.
+   */
+  drag(x0: number, y0: number, vx: number, vy: number): void {
+    const s = this.live;
+    if (!s || s.tool !== 'classic' || !this.base) return;
+    const t0 = performance.now();
+    x0 = Math.fround(x0);
+    y0 = Math.fround(y0);
+    vx = Math.fround(vx);
+    vy = Math.fround(vy);
+    const box = this.box(s.radius, x0, y0);
+    if (box) {
+      const [bx0, by0, bx1, by1] = box;
+      const fw = this.field.fw;
+      const len = (bx1 - bx0 + 1) * 2;
+      for (let j = by0, o = (by0 * fw + bx0) * 2; j <= by1; j++, o += fw * 2) {
+        const row = this.base.subarray(o, o + len);
+        this.field.data.set(row, o);
+        this.prev.set(row, o);
+      }
+    }
+    s.dabs = [x0, y0, vx, vy];
+    this.apply('classic', s.radius, x0, y0, vx, vy);
+    this.dabTimes.push(performance.now() - t0);
+    if (this.dabTimes.length > 120) this.dabTimes.shift();
+  }
+
   /** Finish the live stroke; returns it for the edit history (null if it had no dabs). */
   end(): LiquifyStroke | null {
     const s = this.live;
     this.live = null;
     if (!s || !s.dabs.length) return null;
+    if (s.tool === 'classic' && s.dabs[2] === 0 && s.dabs[3] === 0) {
+      this.cancel();
+      return null;
+    }
     const stroke: LiquifyStroke = { tool: s.tool, radius: s.radius, dabs: new Float32Array(s.dabs) };
     this.applied = [...this.applied, stroke];
     this.maybeSnapshot();
@@ -150,19 +192,28 @@ export class LiquifyLayer {
 
   // ---- dab maths ----
 
-  private apply(tool: LiquifyTool, radius: number, cx: number, cy: number, a: number, b: number): void {
+  /** Vertex rectangle covered by a circle, or null if it misses the field. */
+  private box(R: number, cx: number, cy: number): [number, number, number, number] | null {
+    const { n, fw, fh } = this.field;
+    const x0 = Math.max(0, Math.floor((cx - R) * n));
+    const x1 = Math.min(fw - 1, Math.ceil((cx + R) * n));
+    const y0 = Math.max(0, Math.floor((cy - R) * n));
+    const y1 = Math.min(fh - 1, Math.ceil((cy + R) * n));
+    return x0 > x1 || y0 > y1 ? null : [x0, y0, x1, y1];
+  }
+
+  private apply(tool: StrokeKind, radius: number, cx: number, cy: number, a: number, b: number): void {
     const f = this.field;
     const { n, fw, fh } = f;
     const cur = f.data;
     const prev = this.prev;
     const R = radius;
     const R2 = R * R;
-    const x0 = Math.max(0, Math.floor((cx - R) * n));
-    const x1 = Math.min(fw - 1, Math.ceil((cx + R) * n));
-    const y0 = Math.max(0, Math.floor((cy - R) * n));
-    const y1 = Math.min(fh - 1, Math.ceil((cy + R) * n));
-    if (x0 > x1 || y0 > y1) return;
+    const box = this.box(R, cx, cy);
+    if (!box) return;
+    const [x0, y0, x1, y1] = box;
     const out = this.tmp;
+    const v2 = a * a + b * b;
 
     for (let j = y0; j <= y1; j++) {
       const py = j / n;
@@ -185,6 +236,13 @@ export class LiquifyLayer {
         if (tool === 'push') {
           qx = px - w * a;
           qy = py - w * b;
+        } else if (tool === 'classic') {
+          // Gustafsson's local translation warp (1993): the circle at c is dragged by
+          // v = (a, b); weight ((R²-d²)/(R²-d²+|v|²))² keeps it fold-free for |v| < R.
+          const e = R2 - r2 * R2;
+          const k = e / (e + v2);
+          qx = px - k * k * a;
+          qy = py - k * k * b;
         } else {
           // bloat: sample closer to the centre (magnify); pinch: further out (shrink).
           const s = tool === 'bloat' ? 1 - a * w : 1 + a * w;

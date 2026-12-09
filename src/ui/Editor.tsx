@@ -43,7 +43,7 @@ const TABS: { id: Tab; label: MessageKey; icon: LucideIcon; soon?: MessageKey }[
 const BRUSH_KEY = 'be.brush';
 
 function loadBrush(): BrushSettings {
-  const d: BrushSettings = { tool: 'push', size: 40, strength: 50 };
+  const d: BrushSettings = { tool: 'push', pushStyle: 'standard', size: 40, strength: 50 };
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(BRUSH_KEY) ?? '{}') };
   } catch {

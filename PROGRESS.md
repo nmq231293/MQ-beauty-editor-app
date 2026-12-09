@@ -87,7 +87,11 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Version 0.5.0 |
 | 2026-12-09 | Transfer between test phones: AirDrop from the Photos app arrived as JPEG without HDR data (that was the 1b 12 Pro Max test file); sending through the Files app keeps the original with its gain map (confirmed in the HDR lab). Use Files for test photos |
 | 2026-12-09 | User request after seeing Meitu's "Khoá nền" (background lock): one toggle that keeps the background untouched by every person edit (body, face, hair, liquify). This is the Phase 2b person layer; it gets a user-facing "Lock background / Khoá nền" toggle. Meitu observations (screen recording, reshape screen): toggle shows "Đang bật" with a progress ring 1→93% over ~5 s (person detection + background preparation), then asks for VIP; manual reshape modes Cổ điển (Classic), Nhanh (Fast), Khôi phục (Restore); Tự động / Thủ công (Auto / Manual) tabs; a "Chỉnh méo mó" (fix distortion) button that becomes active after an edit; a loupe in the top-left corner while dragging; the push cursor shows a dashed circle at the start point joined to the finger's circle. What Nhanh does is not visible in the recording |
-| 2026-12-09 | Second recording (Nhanh selected, cut off by the VIP screen after ~1 s): Nhanh shows a plain thin circle under the finger with no start-point marker, i.e. the same style as our push brush. User prefers our style; no Classic/Fast split is planned |
+| 2026-12-09 | Second recording (Nhanh selected, cut off by the VIP screen after ~1 s): Nhanh shows a plain thin circle under the finger with no start-point marker, i.e. the same style as our push brush. User prefers our style; no Fast style |
+| 2026-12-09 | User decision: Push gets two styles, Standard (our existing push) and Classic (Meitu's Cổ điển); no Fast. Classic = one grab-and-move per stroke using Gustafsson's local translation warp (1993): backward map q(p) = p − ((R² − d²) / (R² − d² + \|v\|²))² · v inside the circle at the start point, with v = finger − start, re-applied from the stroke's start state on every move; drag capped at 0.9 × radius so the warp never folds. No strength slider (follows the finger). Cursor: dashed circle at the start, solid circle at the finger, line between. Stored as one dab, so undo/replay stays bit-identical |
+| 2026-12-09 | Version 0.5.2 |
+| 2026-12-09 | v0.5.1's fix (html/body position: fixed) stopped the bounce but left a ~60 pt empty band under the toolbar on the 14 Pro Max: in the home-screen app iOS sizes fixed boxes to a viewport shorter than the screen. v0.5.3 removes position: fixed and stops the bounce in JS instead: a one-finger touchmove that started outside an element that can actually scroll is cancelled (decided once at touchstart). Panels, brushes and sliders keep working (pointer events). The v0.5.1 code was pushed with the v0.5.0 commit message (commit b82f94c); left as is |
+| 2026-12-09 | Version 0.5.3 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -96,6 +100,8 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2 | v0.5.3: app fills the screen again (v0.5.1 left a gap at the bottom); page bounce now stopped by a touch guard |
+| 2026-12-09 | 2 | v0.5.2: Push style Standard / Classic (Classic = grab and move with a dashed start circle) |
 | 2026-12-09 | 2 | v0.5.1: the whole app no longer moves when a swipe starts on the top or bottom bar (iOS page bounce) |
 | 2026-12-09 | 2 | v0.5.0: WebGPU-only renderer (screen + export, HDR without the copy), warp fields with fixed stacking order, liquify brushes (Push, Enlarge, Shrink, Restore) in the Body tab with undo per stroke, gain map warped with the image, debug stacking test, gain-map reader tolerates stale MPF offsets |
 | 2026-12-09 | 1b | v0.4.3: page zoom guard (12 Pro Max showed the whole app zoomed in, hard to undo) |
@@ -167,6 +173,11 @@ User report with a screen recording: everything works smoothly on both phones, a
 | Overall: display, HDR drags, liquify brushes, undo/redo, export | Pass, > 40 fps | Pass, > 40 fps |
 | Found: the whole app moves up/down when a swipe starts on the top or bottom bar (iOS page bounce) | Seen | Seen |
 | v0.5.1: swipe on the top bar, bottom toolbar and the Home screen: nothing moves; panels still scroll; tapping a slider number still opens the keyboard | | |
+| v0.5.1 result: bounce gone, all checks pass; but the app sits too high, empty band below the toolbar (screenshot) | | Seen |
+| v0.5.3: app fills the screen to the bottom (toolbar just above the home indicator); swipes on bars and Home still do not move the app; panels scroll; brushes and sliders work | | |
+| v0.5.2: Push → Classic: drag moves the area under the dashed circle smoothly, stops at ~0.9 × circle size, one undo per drag; Standard unchanged; choice remembered | | |
+
+Cloud check of v0.5.2: Classic strokes mixed into the 25-stroke replay test stay bit-identical (live vs replay, undo/redo via snapshots); UI drag shows the dashed start circle, line and finger circle (VI).
 
 
 ### Phase 1b session 1 – cloud workspace (Node, headless Chrome, libheif, libultrahdr 2.0.2), 2026-12-08

@@ -154,6 +154,10 @@
   "liquify.size": "Size",
   "liquify.strength": "Strength",
   "liquify.hint": "Reshape by hand: draw on the photo with one finger. Two fingers zoom and move. Automatic body tools come later.",
+  "liquify.hintClassic": "Classic: put your finger on the part to move and drag it. The area follows your finger in one move; each drag is one undo step.",
+  "liquify.pushStyle": "Push style",
+  "liquify.style.standard": "Standard",
+  "liquify.style.classic": "Classic",
   "liquify.testTitle": "Stacking test (debug): stand-ins for the face and body layers",
   "liquify.testBulge": "Test bulge (face layer)",
   "liquify.testSqueeze": "Test squeeze (body layer)"

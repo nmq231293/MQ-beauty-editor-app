@@ -12,6 +12,8 @@ export interface ViewportHandle {
 export interface BrushHandlers {
   /** Brush radius in CSS px, for the ring under the finger. */
   ringRadius: (view: ViewState) => number;
+  /** Classic push: where the stroke started (image px), drawn as a dashed circle joined to the finger. */
+  anchor?: () => { x: number; y: number } | null;
   start: (x: number, y: number, view: ViewState) => void;
   move: (x: number, y: number) => void;
   end: () => void;
@@ -44,6 +46,8 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, brush, children
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ringRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const lineRef = useRef<HTMLDivElement>(null);
   const view = useRef<View>({ s: 1, tx: 0, ty: 0 });
   const fitScale = useRef(1);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -144,17 +148,33 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, brush, children
 
   const showRing = (p: { x: number; y: number } | null) => {
     const ring = ringRef.current;
+    const anchor = anchorRef.current;
+    const line = lineRef.current;
     const b = brushRef.current;
     const v = getView();
-    if (!ring) return;
+    if (!ring || !anchor || !line) return;
+    const a = p && b && v ? b.anchor?.() : null;
+    anchor.style.display = line.style.display = a ? 'block' : 'none';
     if (!p || !b || !v) {
       ring.style.display = 'none';
       return;
     }
     const r = b.ringRadius(v);
-    ring.style.display = 'block';
-    ring.style.width = ring.style.height = `${2 * r}px`;
-    ring.style.transform = `translate3d(${p.x - r}px, ${p.y - r}px, 0)`;
+    const place = (el: HTMLDivElement, x: number, y: number) => {
+      el.style.display = 'block';
+      el.style.width = el.style.height = `${2 * r}px`;
+      el.style.transform = `translate3d(${x - r}px, ${y - r}px, 0)`;
+    };
+    place(ring, p.x, p.y);
+    if (a) {
+      // Anchor in screen px, and a line from it to the finger.
+      const ax = a.x * v.s + v.tx;
+      const ay = a.y * v.s + v.ty;
+      place(anchor, ax, ay);
+      const len = Math.hypot(p.x - ax, p.y - ay);
+      line.style.width = `${len}px`;
+      line.style.transform = `translate3d(${ax}px, ${ay}px, 0) rotate(${Math.atan2(p.y - ay, p.x - ax)}rad)`;
+    }
   };
 
   const pinchState = () => {
@@ -263,6 +283,8 @@ export function Viewport({ imageWidth, imageHeight, ref, onView, brush, children
       onWheel={onWheel}
     >
       <canvas ref={canvasRef} className="viewport-canvas" />
+      <div ref={anchorRef} className="brush-ring anchor" />
+      <div ref={lineRef} className="brush-line" />
       <div ref={ringRef} className="brush-ring" />
       {children}
     </div>

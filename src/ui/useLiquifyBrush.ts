@@ -1,13 +1,15 @@
 import { useMemo, useRef } from 'react';
 import type { Display } from '../gpu/display';
 import type { WarpEngine } from '../warp/engine';
-import { LIQUIFY_GRID, type LiquifyStroke, type LiquifyTool } from '../warp/liquify';
+import { CLASSIC_MAX_DRAG, LIQUIFY_GRID, type LiquifyStroke, type LiquifyTool, type PushStyle } from '../warp/liquify';
 import type { BrushHandlers } from './Viewport';
 
 export interface BrushSettings {
   tool: LiquifyTool;
+  /** Push only: Standard (builds up along the path) or Classic (grab and move). */
+  pushStyle: PushStyle;
   size: number; // 1..100
-  strength: number; // 1..100
+  strength: number; // 1..100 (not used by Classic, which follows the finger)
 }
 
 /** Brush radius on screen (CSS px): 10..120, independent of zoom (zoom in for fine work). */
@@ -32,7 +34,7 @@ export function useLiquifyBrush(
   settingsRef.current = settings;
   const onStrokeRef = useRef(onStroke);
   onStrokeRef.current = onStroke;
-  const state = useRef({ x: 0, y: 0, radius: 0, lastMove: 0, raf: 0, lastFrame: 0, hold: 0, active: false });
+  const state = useRef({ x: 0, y: 0, sx: 0, sy: 0, radius: 0, lastMove: 0, raf: 0, lastFrame: 0, active: false, classic: false });
 
   return useMemo<BrushHandlers>(() => {
     const liq = engine.liquify;
@@ -58,13 +60,20 @@ export function useLiquifyBrush(
 
     return {
       ringRadius: () => ringRadiusCss(settingsRef.current.size),
+      anchor: () => (s.active && s.classic ? { x: s.sx * lWork, y: s.sy * lWork } : null),
       start(x, y, view) {
-        const { tool, size, strength } = settingsRef.current;
+        const { tool, pushStyle, size, strength } = settingsRef.current;
         // Screen-size brush -> L units at the current zoom, at least 3 grid cells.
         s.radius = Math.max(3 / LIQUIFY_GRID, ringRadiusCss(size) / view.s / lWork);
-        s.x = x / lWork;
-        s.y = y / lWork;
+        s.x = s.sx = x / lWork;
+        s.y = s.sy = y / lWork;
         s.active = true;
+        s.classic = tool === 'push' && pushStyle === 'classic';
+        if (s.classic) {
+          liq.begin('classic', s.radius);
+          redraw();
+          return;
+        }
         liq.begin(tool, s.radius);
         if (tool !== 'push') liq.dab(s.x, s.y, MOVE_AMOUNT[tool] * (strength / 100), 0);
         s.lastMove = s.lastFrame = performance.now();
@@ -77,6 +86,20 @@ export function useLiquifyBrush(
         const k = strength / 100;
         const nx = x / lWork;
         const ny = y / lWork;
+        if (s.classic) {
+          // One move of the start circle by the whole drag, capped so it never folds.
+          let vx = nx - s.sx;
+          let vy = ny - s.sy;
+          const len = Math.hypot(vx, vy);
+          const max = s.radius * CLASSIC_MAX_DRAG;
+          if (len > max) {
+            vx *= max / len;
+            vy *= max / len;
+          }
+          liq.drag(s.sx, s.sy, vx, vy);
+          redraw();
+          return;
+        }
         const step = s.radius * SPACING;
         let dist = Math.hypot(nx - s.x, ny - s.y);
         if (dist < step) return;

@@ -154,6 +154,10 @@
   "liquify.size": "Cỡ cọ",
   "liquify.strength": "Độ mạnh",
   "liquify.hint": "Chỉnh hình bằng tay: vẽ lên ảnh bằng một ngón. Hai ngón để phóng to và di chuyển. Công cụ cơ thể tự động sẽ có sau.",
+  "liquify.hintClassic": "Cổ điển: đặt ngón tay lên chỗ muốn dời rồi kéo. Vùng đó đi theo ngón tay trong một lần kéo; mỗi lần kéo là một bước hoàn tác.",
+  "liquify.pushStyle": "Kiểu đẩy",
+  "liquify.style.standard": "Tiêu chuẩn",
+  "liquify.style.classic": "Cổ điển",
   "liquify.testTitle": "Thử xếp lớp (debug): lớp thay thế cho khuôn mặt và cơ thể",
   "liquify.testBulge": "Thử phồng (lớp mặt)",
   "liquify.testSqueeze": "Thử bóp (lớp cơ thể)"
