@@ -19,11 +19,15 @@ import { isNeutral, NEUTRAL_EDIT, type EditState } from '../editor/editState';
 import type { Photo } from '../editor/photo';
 import { useHistory } from '../editor/useHistory';
 import type { Display } from '../gpu/display';
+import type { MaskData } from '../gpu/core';
+import { setKeepRawMasks } from '../vision/personLayer';
 import { WarpEngine } from '../warp/engine';
 import type { LiquifyStroke } from '../warp/liquify';
 import { AdjustPanel } from './AdjustPanel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ExportPanel } from './ExportPanel';
+import { HairPanel } from './HairPanel';
+import { usePersonLayer } from './usePersonLayer';
 import { LiquifyPanel } from './LiquifyPanel';
 import { Viewport, type ViewportHandle } from './Viewport';
 import { useDisplay } from './useDisplay';
@@ -34,7 +38,7 @@ const TABS: { id: Tab; label: MessageKey; icon: LucideIcon; soon?: MessageKey }[
   { id: 'adjust', label: 'tabs.adjust', icon: SlidersHorizontal },
   { id: 'face', label: 'tabs.face', icon: Smile, soon: 'soon.face' },
   { id: 'body', label: 'tabs.body', icon: PersonStanding },
-  { id: 'hair', label: 'tabs.hair', icon: Scissors, soon: 'soon.hair' },
+  { id: 'hair', label: 'tabs.hair', icon: Scissors },
   { id: 'export', label: 'tabs.export', icon: Download },
 ];
 
@@ -70,6 +74,24 @@ export function Editor({ photo, onClose }: Props) {
   const engine = useMemo(() => new WarpEngine(photo.working.width, photo.working.height), [photo]);
   const lWork = Math.max(photo.working.width, photo.working.height);
 
+  // Person layer (masks): prepared the first time the Hair tab opens.
+  const [person, setPerson] = useState(0);
+  const [showHair, setShowHair] = useState(true);
+  const [debugView, setDebugView] = useState(0);
+  const [refined, setRefined] = useState(true);
+  setKeepRawMasks(debug); // raw masks are kept only for the debug comparison
+  const people = usePersonLayer(photo, tab === 'hair');
+  const maskData = useMemo<MaskData | null>(() => {
+    const l = people.layer;
+    if (!l) return null;
+    const m = l.maps;
+    const raw = !refined && m.rawPerson && m.rawHair;
+    return { ...m, w: l.w, h: l.h, coefPerson: raw ? m.rawPerson! : m.coefPerson, coefHair: raw ? m.rawHair! : m.coefHair };
+  }, [people.layer, refined]);
+  const maskView = tab === 'hair' && !comparing ? debugView || (showHair ? 1 : 0) : 0;
+  const maskRef = useRef({ data: maskData, view: maskView, person });
+  maskRef.current = { data: maskData, view: maskView, person };
+
   // Latest edit for the display's first frame (the display is created asynchronously).
   const editRef = useRef(history.edit);
   editRef.current = history.edit;
@@ -79,6 +101,8 @@ export function Editor({ photo, onClose }: Props) {
       d.dabTimes = () => engine.liquify.dabTimes;
       d.setLayers(engine.layers());
       d.setEdit(editRef.current, false);
+      d.setMasks(maskRef.current.data);
+      d.setMaskView(maskRef.current.view, maskRef.current.person);
     },
     [engine],
   );
@@ -107,6 +131,13 @@ export function Editor({ photo, onClose }: Props) {
     d.setLayers(engine.layers());
     d.setEdit(history.edit, comparing);
   }, [history.edit, comparing, engine, view.display, view.ready]);
+
+  useEffect(() => {
+    const d = view.display.current;
+    if (!d) return;
+    d.setMasks(maskData);
+    d.setMaskView(maskView, person);
+  }, [maskData, maskView, person, view.display, view.ready]);
 
   const onStroke = useCallback(
     (stroke: LiquifyStroke) => history.commit({ ...editRef.current, liquify: [...editRef.current.liquify, stroke] }),
@@ -230,6 +261,20 @@ export function Editor({ photo, onClose }: Props) {
               onPreview={history.preview}
               onCommit={history.commit}
               debug={debug}
+            />
+          )}
+          {tab === 'hair' && (
+            <HairPanel
+              state={people}
+              person={person}
+              onPerson={setPerson}
+              showHair={showHair}
+              onShowHair={setShowHair}
+              debug={debug}
+              debugView={debugView}
+              onDebugView={setDebugView}
+              refined={refined}
+              onRefined={setRefined}
             />
           )}
           {tab === 'export' && <ExportPanel photo={photo} edit={history.committed} warp={engine} />}

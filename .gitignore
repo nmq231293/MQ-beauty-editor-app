@@ -9,3 +9,7 @@ Thumbs.db
 
 # Personal test photos (never pushed)
 test-photos/
+
+# On-device AI files, fetched by scripts/fetch-models.mjs before dev/build
+public/models/
+public/mediapipe/

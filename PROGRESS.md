@@ -12,7 +12,7 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | 1 | Core editor | Done | Sonnet 5.5 / medium | v0.2.1 accepted on iPhone 12 and 14 Pro Max (2026-12-08) |
 | 1b | HDR export (gain maps) | Done 2026-12-09 (v0.4.3); on the 12 Pro Max the gain map is found when photos arrive through the Files app (HDR lab, 2026-12-09) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; preview speed decision moved to Phase 2 |
 | 2 | Warp engine + tool stacking | Done 2026-12-09 (v0.5.0 on both phones, above 40 fps; v0.5.1 page-bounce fix to confirm) | Opus 5.5 / high | WebGPU-only renderer; liquify brushes; gain map warped by the same field |
-| 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review; delivered to the user as a "Lock background" (Khoá nền) toggle like Meitu's |
+| 2b | Person layer (masks, edges, clean plate) | Part 1 (masks, edges, decontamination) testing on iPhone (v0.6.0); part 2 (clean plate, Lock background) after Phase 5 | Opus 5.5 / high | Added in design review; delivered to the user as a "Lock background" (Khoá nền) toggle like Meitu's |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 4 | Body and posture | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 5 | Hair | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -112,6 +112,15 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Version 0.5.9 |
 | 2026-12-09 | User test v0.5.9: our size 35-40 ≈ Meitu's 50 → v0.5.10 radius = 7 + 0.28 × size (7-35 pt, 21 pt at 50); every tool starts at size 50 each time the editor opens (sizes per tool, not saved; tool and style still saved). Long Standard push ran at 14-22 fps because the live settle re-blurred the whole stroke every move. Now: one refresh + draw per animation frame (moves are coalesced; drawn in the same frame), and the settle is incremental (the blur is linear, so new dabs only change the settled field within their area + blur reach; that part is re-blurred from a wider input band). Preview vs final differ by ~1e-16 (float sums), final vs replay stay bit-identical. Cloud timing for a 60-dab stroke: worst refresh 10 ms (was growing with stroke length), final settle 24 ms once on lift |
 | 2026-12-09 | Version 0.5.10 |
+| 2026-12-09 | Phase order changed (user's request, for his wife): Hair before Face and Body. New order: 2b part 1 (masks: per-person + hair, guided-filter edges, decontamination) → Phase 5 Hair colour/ombré/shine/mask brush → 2b part 2 (clean plate, Lock background) → hair volume/hairline (warps) → Phase 3 Face → Phase 4 Body. Hair colour needs the hair mask and clean edges from 2b but not the clean plate; hair volume is a warp, so it waits for Lock background |
+| 2026-12-09 | Phase 2b part 1 design (Opus 5.5 high). Models: MediaPipe Tasks Vision 1.3.0 (pinned), Pose Landmarker full (9.4 MB, numPoses 4, segmentation masks) and Selfie Multiclass 256 (16.4 MB, classes background, hair, body skin, face skin, clothes, others). Raw outputs on the test photos: the multiclass masks are much sharper than the pose masks and follow hair; pose masks are coarse blobs and one person was reported twice. So edges come from Multiclass (person = 1 − background, hair = hair class) and pose masks only decide which person a pixel belongs to |
+| 2026-12-09 | Detection runs on an analysis copy (long side 1024) of the working image: pose, full-image segmentation, then up to 6 finer segmentation passes on crops of the working image (each person's body if it is under 60% of the photo, and head + shoulders sized from ears/eyes/shoulders for hair detail), blended in with feathered borders. Duplicate poses (mask IoU > 0.5) dropped; at most 4 people, largest first. Model confidence is remapped from [0.15, 0.85] to [0, 1] (the segmenter never goes below ~0.08 on background) |
+| 2026-12-09 | Edges: colour guided filter (He et al. 2010; radius 6, eps 2e-3 person / 1e-3 hair at 1024 px) computed in a worker; the coefficients a (RGB) and b are stored at the analysis size as rgba16float and the shader evaluates alpha = a · I + b with the full-resolution source colour I (fast guided filter), so one set serves the screen and every export size. Decontamination: Blur-Fusion (Forte & Pitié 2021, two passes, box 61 then 5 px at 1024; the wide pass runs at 1/4 size) instead of push-pull extrapolation; the blurred F and B are stored and the shader evaluates F = Fb + alpha (I − alpha Fb − (1 − alpha) Bb). Masks live in source-image coordinates and are sampled at the warped position, so they follow every warp |
+| 2026-12-09 | Ownership (which person a pixel belongs to): pose masks at 256 px, blurred, multiplied by a skeleton gate (head disc 0.9 head widths, neck, limbs 0.5 head widths, torso polygon, 0.5 head-width fade) and normalised; channel k of an rgba8 texture = person k. Pixels near no detected person get 0, so undetected people count as background. No pose found → the whole photo is one person |
+| 2026-12-09 | Model files are not in git: scripts/fetch-models.mjs (npm predev/prebuild) copies the WASM runtime from node_modules to public/mediapipe/<version>/ and downloads the two models from Google into public/models/ (sha256 checked, warning only). They are excluded from the precache (5.4 MB stays as is); on first use the app downloads them (~41 MB) with a progress ring, stores them in the Cache API (`be-ai-models`, old versions pruned) and gives MediaPipe blob URLs, so detection works offline afterwards and does not depend on the service worker. GPU delegate first, CPU if it fails to start or its first run fails or returns invalid values; `be.visionCpu` = 1 forces CPU |
+| 2026-12-09 | Privacy: MediaPipe Tasks 1.x sends usage metrics (not images) to odml.pa.googleapis.com. index.html now has a Content-Security-Policy `connect-src 'self' blob: data:`, so the browser refuses any connection to other servers (checked: fetch and XHR to that endpoint are blocked, own files load) |
+| 2026-12-09 | Hair tab (first user-facing part): opening it prepares the person layer once per photo (progress ring, first-time download note) and then highlights the hair in pink ("Show hair" toggle; person chips when several people are found). Debug adds views People, Edges (person over green), Hair edges, Matte, and Refined on/off (raw model masks). Exports are unaffected (masks are not used by any edit yet) |
+| 2026-12-09 | Version 0.6.0 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -120,6 +129,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2b | v0.6.0: person and hair masks (MediaPipe on the phone), refined edges, edge colour decontamination; Hair tab shows the detected hair; third-party connections blocked |
 | 2026-12-09 | 2 | v0.5.10: Meitu brush scale (size 50 = 21 pt), all tools start at 50, faster long Standard pushes |
 | 2026-12-09 | 2 | v0.5.9: brush sizes like Meitu (middle = 25 pt); what you see while dragging is the final shape (no correction on release) |
 | 2026-12-09 | 2 | v0.5.8: Classic Push reach grows with the drag, eased follow and glide, push strokes settle smoothly after release |
@@ -170,9 +180,46 @@ Newest first. One line per change, with the phase.
 - No WebGPU → no editor (message shown). Fine for both test phones; older desktop browsers are not supported.
 - Warps near the image border clamp to the edge pixels (stretched edge), like most liquify tools.
 - The tool row scrolls sideways; in Vietnamese at 428 pt the Restore chip is partly and Reset fully off-screen until scrolled.
+- Phase 2b: the pose model can give a person a neighbour's arm. In IMG_6676 it places the main person's right wrist (visibility 0.95) on the other person's phone hand, so that hand and phone count as his. No geometric rule can undo a confident landmark; the mask brush (Phase 5) is the fix.
+- Phase 2b: dark hair on a dark background (IMG_6680 top) stays soft at the edge: the guided filter needs colour contrast. Long or curly hair on a busy background is untested in the cloud (no such photo); test on the phones.
+- Phase 2b: hair far outside the head disc (> ~1.4 head widths from the head centre, not near the shoulders) gets no owner and would be skipped by hair tools.
+- Phase 2b timing in the cloud (CPU WASM, 2-core VM): pose 0.5–0.65 s, segmentation 0.6–0.9 s, each crop 0.55–0.75 s, refine 1.0–1.15 s (worker). Phone numbers pending (debug line in the Hair tab).
 - Cloud tests: headless Chrome needs `--enable-unsafe-swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --disable-vulkan-fallback-to-gl-for-testing` for WebGPU canvases to show and read back (other flag sets render black). Frame times there are software rendering and say nothing about the phones.
 
 ## Test results
+
+### Phase 2b part 1 – cloud workspace (headless Chrome), v0.6.0, 2026-12-09
+
+Photos: IMG_6676 (two people, one half outside the frame), IMG_6680 (close-up, dark wall), a public football photo (full body, upscaled 3×). The models were copied from a public GitHub mirror for these tests (Google's storage is blocked here); the deploy downloads the originals.
+
+| Check | Result |
+| --- | --- |
+| Hair tab: download progress, prep, pink hair overlay (EN, VI at 428 pt) | Pass |
+| Hair masks: short hair, close-up, footballer | Pass; dark hair on the dark wall soft at the top |
+| Edges view (person over green): no background halo after decontamination (white wall rim around hair and wood fringe at the ear gone, compared with the raw mask at 4× zoom) | Pass |
+| Ownership: other person's head not claimed (skeleton gate) | Pass; their phone hand still claimed (see open issues) |
+| Undetected person shown grey in People view; ball excluded from the footballer | Pass |
+| PNG export 1080 px after preparing masks and with the overlay on vs v0.5.10 | Pass: identical pixels (max difference 0) |
+| CSP: fetch/XHR to odml.pa.googleapis.com blocked; own files load | Pass |
+| GPU delegate (SwiftShader) and CPU delegate both run | Pass (GPU here is software: 24 s, CPU 3.4 s after loading) |
+| Guided filter maths: box filter vs brute force (max 5e-8), float→half conversion | Pass |
+
+Not testable here: Safari's MediaPipe GPU delegate, phone timings, long/curly hair on busy backgrounds, multi-person chips with a real group photo.
+
+### Phase 2b part 1 – iPhone checklist (v0.6.0)
+
+Turn debug on (tap the version 5 times) to see the timing line in the Hair tab and the `[vision]` line in eruda.
+
+| Check | 12 Pro Max | 14 Pro Max |
+| --- | --- | --- |
+| First Hair tab: download ring runs to 100%, then the hair turns pink; no error | | |
+| Second photo (and after closing/reopening the app): no download; time from tapping Hair to pink (debug line total, target ≤ 3 s) | | |
+| Airplane mode after the first download: Hair tab still works | | |
+| `[vision]` line: GPU or CPU delegate | | |
+| Long hair, curly hair, hair on a busy background (wife's photos): pink covers the hair, little outside it | | |
+| Edges view: no light or dark rim around hair and shoulders | | |
+| Group photo: one chip per person; tapping a chip moves the pink to that person's hair | | |
+| Brushes, HDR and export still work as before | | |
 
 ### Phase 2 session 1 – cloud workspace (headless Chrome, SwiftShader WebGPU), v0.5.0, 2026-12-09
 
@@ -216,7 +263,7 @@ User report with a screen recording: everything works smoothly on both phones, a
 | v0.5.8: much better; size too big (our 25 ≈ Meitu 50); preview differs from final and "corrects itself" on release | | Seen |
 | v0.5.9: size 50 feels like Meitu's middle; no change in shape when the finger lifts; Standard long strokes stay smooth (fps) | | |
 | v0.5.9: OK, but long Standard push 14-22 fps; our size 35-40 ≈ Meitu 50 | | Seen |
-| v0.5.10: size 50 matches Meitu's 50; every tool starts at 50 after opening a photo; long Standard push ≥ 30 fps | | |
+| v0.5.10: size 50 matches Meitu's 50; every tool starts at 50 after opening a photo; long Standard push ≥ 30 fps | | Pass (user: "everything works perfectly") |
 | v0.5.2: Push → Classic: drag moves the area under the dashed circle smoothly, stops at ~0.9 × circle size, one undo per drag; Standard unchanged; choice remembered | | |
 
 Cloud check of v0.5.2: Classic strokes mixed into the 25-stroke replay test stay bit-identical (live vs replay, undo/redo via snapshots); UI drag shows the dashed start circle, line and finger circle (VI).

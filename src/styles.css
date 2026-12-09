@@ -742,3 +742,14 @@ svg { flex-shrink: 0; }
 @media (display-mode: standalone) {
   :root { --top-clear: 24px; }
 }
+
+/* Person layer preparation (Hair tab) */
+.prep-row { display: flex; align-items: center; gap: 12px; padding: 4px 16px; }
+.prep-row p { margin: 0; }
+.prep-title { font-weight: 600; font-size: 0.92rem; }
+.progress-ring { flex: none; }
+.progress-ring circle { fill: none; stroke-width: 4; }
+.progress-ring .track { stroke: var(--border); }
+.progress-ring .bar { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 0.25s ease; }
+.progress-ring text { fill: var(--text); font-size: 12px; font-weight: 600; }
+.panel-pad { padding: 0 16px; }

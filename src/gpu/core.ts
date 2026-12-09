@@ -1,6 +1,9 @@
 // The one render pipeline used for the screen and for exports (WGSL).
 // Per output pixel: output position -> warp chain (liquify, body, face fields) ->
-// sample the original -> colour adjustments -> optional HDR gain -> output.
+// sample the original -> colour adjustments -> optional mask view -> optional HDR gain.
+// Person/hair masks live in source-image coordinates at the analysis size and are
+// evaluated per pixel (guided-filter coefficients, Blur-Fusion colour), so they follow
+// the warps and serve every output size.
 // Pixels go in and out as raw working-space numbers (upload from getImageData,
 // readback with copyTextureToBuffer), so no browser colour conversion touches them.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -22,7 +25,7 @@ struct U {
   offSdr: vec4f,
   offHdr: vec4f,
   gmisc: vec4f,    // weight, channels
-  pad: vec4f,
+  mask: vec4f,     // view (0 off, 1 hair, 2 people, 3 person edges, 4 hair edges, 5 matte), selected person (-1 all)
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var img: texture_2d<f32>;
@@ -31,6 +34,13 @@ struct U {
 @group(0) @binding(4) var f0: texture_2d<f32>;
 @group(0) @binding(5) var f1: texture_2d<f32>;
 @group(0) @binding(6) var f2: texture_2d<f32>;
+@group(0) @binding(7) var mkP: texture_2d<f32>;  // person matte: guided-filter a.rgb, b
+@group(0) @binding(8) var mkH: texture_2d<f32>;  // hair matte
+@group(0) @binding(9) var fgP: texture_2d<f32>;  // Blur-Fusion blurred F / B (person)
+@group(0) @binding(10) var bgP: texture_2d<f32>;
+@group(0) @binding(11) var fgH: texture_2d<f32>; // same for hair
+@group(0) @binding(12) var bgH: texture_2d<f32>;
+@group(0) @binding(13) var own: texture_2d<f32>; // share of persons 0..3 (rgba)
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   var p = array<vec2f, 3>(vec2f(-1.0, -3.0), vec2f(-1.0, 1.0), vec2f(3.0, 1.0));
@@ -83,6 +93,53 @@ fn toEnc(l: vec3f) -> vec3f {
 }
 const P3_TO_SRGB = mat3x3f(vec3f(1.2249, -0.0420, -0.0197), vec3f(-0.2247, 1.0419, -0.0786), vec3f(0.0, 0.0, 1.0979));
 
+// alpha = a . I + b with the source colour I (fast guided filter, any resolution).
+fn matte(t: texture_2d<f32>, uv: vec2f, i: vec3f) -> f32 {
+  let k = textureSampleLevel(t, smp, uv, 0.0);
+  return clamp(dot(k.rgb, i) + k.a, 0.0, 1.0);
+}
+
+// Share of the selected person here (selection < 0: every detected person).
+fn owner(uv: vec2f) -> f32 {
+  let o = textureSampleLevel(own, smp, uv, 0.0);
+  if (u.mask.y < 0.0) { return min(1.0, o.r + o.g + o.b + o.a); }
+  return dot(o, select(vec4f(0.0), vec4f(1.0), vec4i(i32(u.mask.y)) == vec4i(0, 1, 2, 3)));
+}
+
+// Foreground colour without the background mixed into soft edges (Blur-Fusion).
+fn decontam(fg: texture_2d<f32>, bg: texture_2d<f32>, uv: vec2f, a: f32, i: vec3f) -> vec3f {
+  let f = textureSampleLevel(fg, smp, uv, 0.0).rgb;
+  let b = textureSampleLevel(bg, smp, uv, 0.0).rgb;
+  return clamp(f + a * (i - a * f - (1.0 - a) * b), vec3f(0.0), vec3f(1.0));
+}
+
+const KEY = vec3f(0.0, 0.85, 0.3);
+
+fn maskView(uv: vec2f, i: vec3f, c: vec3f) -> vec3f {
+  let v = u.mask.x;
+  if (v < 1.5) {
+    let a = matte(mkH, uv, i) * owner(uv);
+    return mix(c, vec3f(1.0, 0.22, 0.55), 0.6 * a);
+  }
+  if (v < 2.5) {
+    let o = textureSampleLevel(own, smp, uv, 0.0);
+    let a = matte(mkP, uv, i);
+    let s = min(1.0, o.r + o.g + o.b + o.a);
+    let tint = o.r * vec3f(1.0, 0.3, 0.55) + o.g * vec3f(0.2, 0.55, 1.0) + o.b * vec3f(1.0, 0.75, 0.15) + o.a * vec3f(0.3, 0.9, 0.5);
+    let base = mix(c, vec3f(0.5), 0.45 * a * (1.0 - s)); // people nobody detected: grey
+    return mix(base, tint / max(s, 1e-3), 0.55 * a * s);
+  }
+  if (v < 3.5) {
+    let a = matte(mkP, uv, i);
+    return mix(KEY, decontam(fgP, bgP, uv, a, i), a * owner(uv));
+  }
+  if (v < 4.5) {
+    let a = matte(mkH, uv, i);
+    return mix(KEY, decontam(fgH, bgH, uv, a, i), a * owner(uv));
+  }
+  return vec3f(matte(mkP, uv, i) * owner(uv));
+}
+
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let p = pos.xy * u.map.x + u.map.yz;
   if (u.size.z > 0.5 && (any(p < vec2f(0.0)) || any(p > u.size.xy))) { return vec4f(0.0); }
@@ -95,6 +152,7 @@ const P3_TO_SRGB = mat3x3f(vec3f(1.2249, -0.0420, -0.0197), vec3f(-0.2247, 1.041
   var c = src.rgb;
   if (u.flags.y > 0.5) { c = adjust(c); }
   c = clamp(c, vec3f(0.0), vec3f(1.0));
+  if (u.mask.x > 0.5) { c = maskView(uv, src.rgb, c); }
 
   if (u.flags.z > 0.5) {
     // ISO 21496-1: HDR = (SDR + k_sdr) * 2^gain - k_hdr. The gain map follows the warp.
@@ -150,6 +208,7 @@ export function getCore(device: any): Core {
       { binding: 4, visibility: F, texture: { sampleType: 'unfilterable-float' } },
       { binding: 5, visibility: F, texture: { sampleType: 'unfilterable-float' } },
       { binding: 6, visibility: F, texture: { sampleType: 'unfilterable-float' } },
+      ...[7, 8, 9, 10, 11, 12, 13].map((binding) => ({ binding, visibility: F, texture: { sampleType: 'float' } })),
     ],
   });
   const T = GPU_TEX();
@@ -213,6 +272,10 @@ export interface DrawParams {
   layers: [number, number, number];
   gain: InternalGainMap | null;
   toSrgb: boolean;
+  /** Mask view (screen only): 0 off, 1 hair, 2 people, 3 person edges, 4 hair edges, 5 matte. */
+  maskView?: number;
+  /** Selected person index, -1 = everyone. */
+  person?: number;
 }
 
 function rep(v: number[]): [number, number, number, number] {
@@ -240,6 +303,7 @@ export function writeUniforms(u: Float32Array, p: DrawParams): Float32Array {
     u[40] = 1;
     u[41] = p.gain.channels;
   }
+  u.set([p.maskView ?? 0, p.person ?? -1, 0, 0], 44);
   return u;
 }
 
@@ -336,7 +400,56 @@ export function writeFieldRect(core: Core, tex: any, f: FieldData, x0: number, y
   );
 }
 
-export function makeBindGroup(core: Core, uniform: any, image: any, gain: any | null, fields: (any | null)[]): any {
+/** GPU copies of a photo's person layer (all at the analysis size). */
+export interface MaskTextures {
+  coefP: any;
+  coefH: any;
+  fgP: any;
+  bgP: any;
+  fgH: any;
+  bgH: any;
+  own: any;
+}
+
+export interface MaskData {
+  w: number;
+  h: number;
+  coefPerson: Uint16Array;
+  coefHair: Uint16Array;
+  fgPerson: Uint8Array;
+  bgPerson: Uint8Array;
+  fgHair: Uint8Array;
+  bgHair: Uint8Array;
+  own: Uint8Array;
+  ow: number;
+  oh: number;
+}
+
+export function uploadMasks(core: Core, m: MaskData): MaskTextures {
+  const T = GPU_TEX();
+  const tex = (w: number, h: number, format: string, data: ArrayBufferView, bpp: number) => {
+    const t = core.device.createTexture({ size: [w, h], format, usage: T.TEXTURE_BINDING | T.COPY_DST });
+    core.device.queue.writeTexture({ texture: t }, data, { bytesPerRow: w * bpp }, [w, h]);
+    return t;
+  };
+  return {
+    coefP: tex(m.w, m.h, 'rgba16float', m.coefPerson, 8),
+    coefH: tex(m.w, m.h, 'rgba16float', m.coefHair, 8),
+    fgP: tex(m.w, m.h, 'rgba8unorm', m.fgPerson, 4),
+    bgP: tex(m.w, m.h, 'rgba8unorm', m.bgPerson, 4),
+    fgH: tex(m.w, m.h, 'rgba8unorm', m.fgHair, 4),
+    bgH: tex(m.w, m.h, 'rgba8unorm', m.bgHair, 4),
+    own: tex(m.ow, m.oh, 'rgba8unorm', m.own, 4),
+  };
+}
+
+export function destroyMasks(m: MaskTextures | null): void {
+  if (m) for (const t of Object.values(m)) t.destroy();
+}
+
+export function makeBindGroup(core: Core, uniform: any, image: any, gain: any | null, fields: (any | null)[], masks: MaskTextures | null = null): any {
+  const d = core.dummyGain;
+  const mk = masks ?? { coefP: d, coefH: d, fgP: d, bgP: d, fgH: d, bgH: d, own: d };
   return core.device.createBindGroup({
     layout: core.layout,
     entries: [
@@ -347,6 +460,7 @@ export function makeBindGroup(core: Core, uniform: any, image: any, gain: any | 
       { binding: 4, resource: (fields[0] ?? core.dummyField).createView() },
       { binding: 5, resource: (fields[1] ?? core.dummyField).createView() },
       { binding: 6, resource: (fields[2] ?? core.dummyField).createView() },
+      ...[mk.coefP, mk.coefH, mk.fgP, mk.bgP, mk.fgH, mk.bgH, mk.own].map((t, i) => ({ binding: 7 + i, resource: t.createView() })),
     ],
   });
 }

@@ -1,6 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { readFileSync } from 'node:fs';
+
+const MEDIAPIPE_VERSION: string = JSON.parse(readFileSync('node_modules/@mediapipe/tasks-vision/package.json', 'utf8')).version;
 
 // Must match the GitHub Pages project path (and the PWA scope).
 const BASE = '/MQ-beauty-editor-app/';
@@ -11,6 +14,7 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? 'dev'),
     __BUILD_SHA__: JSON.stringify((process.env.GITHUB_SHA ?? 'local').slice(0, 7)),
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    __MEDIAPIPE_VERSION__: JSON.stringify(MEDIAPIPE_VERSION),
   },
   plugins: [
     react(),
@@ -40,11 +44,19 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,json,wasm}'],
         // eruda is only loaded with ?debug=1; the multi-threaded AVIF encoder needs
         // cross-origin isolation, which GitHub Pages cannot provide. Keep both out of the precache.
-        globIgnores: ['**/eruda-*.js', '**/avif_enc_mt*', '**/*-cyrillic-*', '**/*-devanagari-*'],
+        // AI models and their runtime (~41 MB) are cached on first use instead (runtimeCaching).
+        globIgnores: ['**/eruda-*.js', '**/avif_enc_mt*', '**/*-cyrillic-*', '**/*-devanagari-*', '**/models/**', '**/mediapipe/**'],
         // AVIF encoder WASM is ~3.5 MB.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         navigateFallback: `${BASE}index.html`,
         cleanupOutdatedCaches: true,
+        runtimeCaching: [
+          {
+            urlPattern: /\/(models|mediapipe)\/[^?]+\.(task|tflite|wasm|js)$/,
+            handler: 'CacheFirst',
+            options: { cacheName: 'be-ai-models', cacheableResponse: { statuses: [200] } },
+          },
+        ],
       },
       devOptions: { enabled: false },
     }),

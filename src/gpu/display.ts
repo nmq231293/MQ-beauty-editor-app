@@ -7,7 +7,7 @@ import type { EditState } from '../editor/editState';
 import type { InternalGainMap } from '../hdr/gainmap';
 import type { WarpField } from '../warp/field';
 import type { FieldLayers } from '../warp/engine';
-import { createFieldTexture, getCore, makeBindGroup, pipelineFor, uploadCanvas, uploadGainMap, UNIFORM_BYTES, writeFieldRect, writeUniforms, type Core } from './core';
+import { createFieldTexture, destroyMasks, getCore, makeBindGroup, pipelineFor, uploadCanvas, uploadGainMap, uploadMasks, UNIFORM_BYTES, writeFieldRect, writeUniforms, type Core, type MaskData, type MaskTextures } from './core';
 import { GPU_BUF, gpuCanvasP3, getGpu } from './device';
 
 export interface ViewState {
@@ -52,6 +52,10 @@ export class Display {
     { field: null, tex: null, texFor: null },
   ];
   private bind: any = null;
+  private masks: MaskTextures | null = null;
+  private masksFor: MaskData | null = null;
+  private maskView = 0;
+  private person = -1;
   private view: ViewState | null = null;
   private edit: EditState | null = null;
   private original = false;
@@ -112,6 +116,24 @@ export class Display {
     this.gainMap = gm;
     this.gainTex = gm ? uploadGainMap(this.core, gm) : null;
     this.bind = null;
+    this.requestFrame();
+  }
+
+  /** Person layer textures (null removes them). Uploaded once per data object. */
+  setMasks(m: MaskData | null): void {
+    if (m === this.masksFor) return;
+    destroyMasks(this.masks);
+    this.masks = m ? uploadMasks(this.core, m) : null;
+    this.masksFor = m;
+    this.bind = null;
+    this.requestFrame();
+  }
+
+  /** Mask view mode (see core.ts) and selected person (-1 = everyone). */
+  setMaskView(view: number, person: number): void {
+    if (view === this.maskView && person === this.person) return;
+    this.maskView = view;
+    this.person = person;
     this.requestFrame();
   }
 
@@ -201,7 +223,7 @@ export class Display {
     const t0 = performance.now();
     this.uploadFields();
     if (!this.bind) {
-      this.bind = makeBindGroup(this.core, this.uniform, this.image, this.gainTex, this.slots.map((s) => s.tex));
+      this.bind = makeBindGroup(this.core, this.uniform, this.image, this.gainTex, this.slots.map((s) => s.tex), this.masks);
     }
 
     // Device px -> image px -> L units.
@@ -221,6 +243,8 @@ export class Display {
       layers: this.slots.map((s) => (warpOn && s.field && s.tex ? s.field.n : 0)) as [number, number, number],
       gain: this.hdr ? this.gainMap : null,
       toSrgb: this.toSrgb,
+      maskView: this.masks && !this.original ? this.maskView : 0,
+      person: this.person,
     });
     const { device } = this.core;
     device.queue.writeBuffer(this.uniform, 0, this.u);
@@ -257,6 +281,7 @@ export class Display {
     cancelAnimationFrame(this.raf);
     this.image?.destroy();
     this.gainTex?.destroy();
+    destroyMasks(this.masks);
     for (const s of this.slots) s.tex?.destroy();
     this.uniform?.destroy();
     try {
