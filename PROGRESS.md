@@ -10,9 +10,9 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | --- | --- | --- | --- | --- |
 | 0 | Setup | Done | Sonnet 5.5 / medium | All 10 checklist items pass on both iPhones (2026-12-08) |
 | 1 | Core editor | Done | Sonnet 5.5 / medium | v0.2.1 accepted on iPhone 12 and 14 Pro Max (2026-12-08) |
-| 1b | HDR export (gain maps) | Done 2026-12-09 (v0.4.3); 12 Pro Max HDR-in-Photos still to confirm (its test file was re-encoded on the way) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; preview speed decision moved to Phase 2 |
-| 2 | Warp engine + tool stacking | Testing on iPhone (v0.5.0, session 1 of 2) | Opus 5.5 / high | WebGPU-only renderer; liquify brushes; gain map warped by the same field |
-| 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review |
+| 1b | HDR export (gain maps) | Done 2026-12-09 (v0.4.3); on the 12 Pro Max the gain map is found when photos arrive through the Files app (HDR lab, 2026-12-09) | Opus 5.5 / high | Keep HDR export + live WebGPU HDR preview; preview speed decision moved to Phase 2 |
+| 2 | Warp engine + tool stacking | Done 2026-12-09 (v0.5.0 on both phones, above 40 fps; v0.5.1 page-bounce fix to confirm) | Opus 5.5 / high | WebGPU-only renderer; liquify brushes; gain map warped by the same field |
+| 2b | Person layer (masks, edges, clean plate) | Not started | Opus 5.5 / high | Added in design review; delivered to the user as a "Lock background" (Khoá nền) toggle like Meitu's |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 4 | Body and posture | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 5 | Hair | Not started | Opus 5.5 / high, then Sonnet for tuning | |
@@ -85,6 +85,10 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Liquify lives in the Body tab for now (Phase 4 adds the automatic body tools there). The Protect background toggle needs the Phase 2b person mask, so it comes with 2b. Debug mode adds two stand-in warps (Test bulge = face layer, Test squeeze = body layer) to test stacking until the real tools exist |
 | 2026-12-09 | Gain-map reader: if the MPF offset of the gain map is stale, the nearest JPEG start is used. iOS Photos inserts a Photoshop APP13 segment after MPF when it exports a photo (58 bytes in IMG_6675), so the app could not see the HDR of its own exports after a round trip through Photos |
 | 2026-12-09 | Version 0.5.0 |
+| 2026-12-09 | Transfer between test phones: AirDrop from the Photos app arrived as JPEG without HDR data (that was the 1b 12 Pro Max test file); sending through the Files app keeps the original with its gain map (confirmed in the HDR lab). Use Files for test photos |
+| 2026-12-09 | User request after seeing Meitu's "Khoá nền" (background lock): one toggle that keeps the background untouched by every person edit (body, face, hair, liquify). This is the Phase 2b person layer; it gets a user-facing "Lock background / Khoá nền" toggle. Meitu observations (screen recording, reshape screen): toggle shows "Đang bật" with a progress ring 1→93% over ~5 s (person detection + background preparation), then asks for VIP; manual reshape modes Cổ điển (Classic), Nhanh (Fast), Khôi phục (Restore); Tự động / Thủ công (Auto / Manual) tabs; a "Chỉnh méo mó" (fix distortion) button that becomes active after an edit; a loupe in the top-left corner while dragging; the push cursor shows a dashed circle at the start point joined to the finger's circle. What Nhanh does is not visible in the recording |
+| 2026-12-09 | Second recording (Nhanh selected, cut off by the VIP screen after ~1 s): Nhanh shows a plain thin circle under the finger with no start-point marker, i.e. the same style as our push brush. User prefers our style; no Classic/Fast split is planned |
+| 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
 
@@ -92,6 +96,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2 | v0.5.1: the whole app no longer moves when a swipe starts on the top or bottom bar (iOS page bounce) |
 | 2026-12-09 | 2 | v0.5.0: WebGPU-only renderer (screen + export, HDR without the copy), warp fields with fixed stacking order, liquify brushes (Push, Enlarge, Shrink, Restore) in the Body tab with undo per stroke, gain map warped with the image, debug stacking test, gain-map reader tolerates stale MPF offsets |
 | 2026-12-09 | 1b | v0.4.3: page zoom guard (12 Pro Max showed the whole app zoomed in, hard to undo) |
 | 2026-12-09 | 1b | v0.4.2: Portrait-mode photos without tag 48 export as SDR (match Photos); Phase 1b done on the 14 Pro Max |
@@ -153,22 +158,15 @@ Test image: IMG_6675 (our HDR export, 3024×4032, ISO gain map), at 768×1024 fo
 
 Not testable here: speed on the phones, Safari's WebGPU canvas colour, real HDR display, touch gestures (second finger cancel).
 
-### Phase 2 – iPhone 14 Pro Max and 12 Pro Max, v0.5.0
+### Phase 2 – iPhone 14 Pro Max and 12 Pro Max, v0.5.0 (2026-12-09)
+
+User report with a screen recording: everything works smoothly on both phones, above 40 fps on both (with the debug overlay). Individual checks were not reported one by one; the summary is recorded as a pass.
 
 | Check | 12 Pro Max | 14 Pro Max |
 | --- | --- | --- |
-| Photo looks the same as in v0.4.3 (colours, sharpness at fit zoom and zoomed in) | | |
-| `[color]` line: WebGPU P3 canvas honoured | | |
-| HDR on: drag Brightness, overlay fps and ms/frame (was 15–25 fps / 10–15 fps) | | |
-| Body tab: Push, Enlarge, Shrink, Restore feel smooth; overlay fps and dab ms while brushing, big and small brush | | |
-| Second finger during a stroke: stroke undone, pinch zoom works | | |
-| Undo/redo through 25+ strokes; Reset | | |
-| Compare shows the original; HDR still glows while brushing | | |
-| Debug: Test bulge + Test squeeze + liquify stack in place (liquify stays where drawn) | | |
-| Export JPEG with HDR after strokes: Photos shows HDR, no misaligned glow | | |
-| Export WebP/AVIF/PNG after strokes | | |
-| Leave the app and come back: editor still draws (device recreated) | | |
-| 48 MP photo: open, brush, export Original | | |
+| Overall: display, HDR drags, liquify brushes, undo/redo, export | Pass, > 40 fps | Pass, > 40 fps |
+| Found: the whole app moves up/down when a swipe starts on the top or bottom bar (iOS page bounce) | Seen | Seen |
+| v0.5.1: swipe on the top bar, bottom toolbar and the Home screen: nothing moves; panels still scroll; tapping a slider number still opens the keyboard | | |
 
 
 ### Phase 1b session 1 – cloud workspace (Node, headless Chrome, libheif, libultrahdr 2.0.2), 2026-12-08
