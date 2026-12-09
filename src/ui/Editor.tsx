@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Columns2,
   Download,
-  Moon,
   PersonStanding,
   Redo2,
   RotateCcw,
@@ -10,14 +9,12 @@ import {
   SlidersHorizontal,
   Smile,
   Sparkles,
-  Sun,
   Undo2,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
 import { isDebugEnabled } from '../debug/eruda';
-import { useTheme } from '../theme';
 import { isNeutral, NEUTRAL_EDIT, type EditState } from '../editor/editState';
 import type { Photo } from '../editor/photo';
 import { useHistory } from '../editor/useHistory';
@@ -59,7 +56,6 @@ interface Props {
 
 export function Editor({ photo, onClose }: Props) {
   const { t } = useI18n();
-  const { resolved, toggleDark } = useTheme();
   const history = useHistory();
   const viewport = useRef<ViewportHandle>(null);
   const [tab, setTab] = useState<Tab>('adjust');
@@ -143,7 +139,7 @@ export function Editor({ photo, onClose }: Props) {
   const close = () => (dirty ? setConfirmClose(true) : onClose());
 
   const current = TABS.find((x) => x.id === tab)!;
-  // Reset for the open tab: floats over the photo's bottom-left corner, shown only when there is something to reset.
+  // Reset for the open tab (top bar, next to undo/redo); disabled when the tab has nothing to reset.
   const e = history.edit;
   const resetFor: Partial<Record<Tab, { show: boolean; label: MessageKey; next: EditState }>> = {
     adjust: { show: Object.values(e.adjust).some((v) => v !== 0), label: 'adjust.reset', next: { ...e, adjust: NEUTRAL_EDIT.adjust } },
@@ -168,8 +164,8 @@ export function Editor({ photo, onClose }: Props) {
           <button className="icon-btn" onClick={history.redo} disabled={!history.canRedo} aria-label={t('editor.redo')}>
             <Redo2 size={20} />
           </button>
-          <button className="icon-btn" onClick={toggleDark} aria-label={t('theme.toggleDark')}>
-            {resolved === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
+          <button className="icon-btn" onClick={() => reset && history.commit(reset.next)} disabled={!reset?.show} aria-label={t(reset?.label ?? 'common.reset')}>
+            <RotateCcw size={19} />
           </button>
         </div>
         <div className="pill">
@@ -212,12 +208,6 @@ export function Editor({ photo, onClose }: Props) {
           <div className="brush-ring preview" style={{ width: 2 * ringRadiusCss(brush.size), height: 2 * ringRadiusCss(brush.size) }} />
         )}
         {comparing && <span className="badge">{t('editor.original')}</span>}
-        {reset?.show && !comparing && (
-          <button className="stage-reset" onClick={() => history.commit(reset.next)} aria-label={t(reset.label)}>
-            <RotateCcw size={16} />
-            {t('common.reset')}
-          </button>
-        )}
         {debug && stats && (
           <span className="debug-stats">{t('editor.renderStats', { fps: stats.fps, ms: stats.medianMs, p90: stats.p90Ms, dab: stats.dabMs })}</span>
         )}

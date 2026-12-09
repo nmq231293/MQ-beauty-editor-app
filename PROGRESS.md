@@ -103,6 +103,9 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-09 | Status-bar band measured on the screenshot: iOS draws a lighter band to ~47 pt, fading out by ~90 pt (safe area top is 59 pt). v0.5.6: in the home-screen app the editor bar and the Home top bar start 24 px lower (--top-clear) so the controls sit below the band; the photo area is 24 px shorter |
 | 2026-12-09 | User decisions (Meitu as reference): no Strength slider at all. Standard Push moves content half the finger's path; Standard Enlarge/Shrink grow while moving or holding but one stroke never adds more than Classic's maximum (budget 0.5 = 2x / 1/1.5x at the centre); Restore restores the touched part at once (full at the brush centre, soft edge), no hold, no strength. Reset moved out of the panels to a glass pill over the photo's bottom-left corner, shown only when the open tab has something to reset (Adjust, Body); ToolRow removed |
 | 2026-12-09 | Version 0.5.6 |
+| 2026-12-09 | Reset moved to the top bar, after undo/redo (the floating pill covered part of the photo). To fit 390-430 pt screens the light/dark toggle left the editor bar (it stays on the Home screen) |
+| 2026-12-09 | Push too strong (user's Meitu vs ours recordings: Meitu's shoulder moves a little per long drag; ours dragged the whole head in one push). Fixes: (1) Classic Push no longer uses Gustafsson's warp: it folds at the trailing rim whenever the drag is small compared with the radius (dq/dx ≈ 1 − 2R/|v| in the thin rim band); it now uses the same falloff push as Standard, q = p − (1 − r²)² v, which is fold-free while |v| < 0.65 R. (2) Classic moves content 0.4 × the drag, at most 0.3 R; Standard moves 0.35 × the path, at most 0.5 R per stroke. (3) Brush radius 10-70 pt (was 10-120; Meitu's largest looks ~45 pt). (4) Enlarge/Shrink per-stroke cap 0.3 (1.4x / 1/1.3x). Simulation: 30 Classic pushes on one spot compress the area (Jacobian 0.003) but never fold; three old-style 0.9 R pushes folded (Jacobian −1.5) |
+| 2026-12-09 | Version 0.5.7 |
 | 2026-12-09 | Version 0.5.1: page can no longer be dragged up/down (html/body fixed, overflow hidden, overscroll-behavior none; bars touch-action none; inner panels overscroll-behavior contain) |
 
 ## Changelog
@@ -111,6 +114,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-09 | 2 | v0.5.7: Reset next to undo/redo; gentler, fold-free pushes (Meitu-like); smaller brush range |
 | 2026-12-09 | 2 | v0.5.6: controls start below iOS's status-bar band; no Strength slider (fixed amounts, per-stroke cap); Restore works at once; Reset as a floating pill on the photo |
 | 2026-12-09 | 2 | v0.5.5: Classic is the default brush style; Restore is Standard only; Reset pinned at the right of the tool row (Adjust, Body); `[viewport]` line in the debug console |
 | 2026-12-09 | 2 | v0.5.4: Standard/Classic for all reshape tools; app sized to the full screen in the home-screen app (bottom gap) |
@@ -196,6 +200,8 @@ User report with a screen recording: everything works smoothly on both phones, a
 | v0.5.5: Body opens with Classic selected; Restore shows Size + Strength and no style switch; Reset sits at the right of the chip row in Adjust and Body and works; `[viewport]` line shows in the debug console | | |
 | v0.5.5: `[viewport]` line shown (gap 59 px); user asks for controls below the dimmed band, Reset somewhere else, no strength | | Seen |
 | v0.5.6: top pills sit below the dimmed band; Reset pill appears on the photo after an edit (Adjust and Body) and disappears after use; no Strength slider; Standard Enlarge/Shrink stop growing at a safe maximum per stroke; Restore puts the touched part back at once | | |
+| v0.5.6: top band fixed; floating Reset gets in the way of editing that corner; pushes break the shape in one stroke (recordings vs Meitu) | | Seen |
+| v0.5.7: Reset in the top bar works per tab and is greyed out when nothing to reset; several Classic pushes on a shoulder or jaw change the shape gradually without tearing; brush size range feels right | | |
 | v0.5.2: Push → Classic: drag moves the area under the dashed circle smoothly, stops at ~0.9 × circle size, one undo per drag; Standard unchanged; choice remembered | | |
 
 Cloud check of v0.5.2: Classic strokes mixed into the 25-stroke replay test stay bit-identical (live vs replay, undo/redo via snapshots); UI drag shows the dashed start circle, line and finger circle (VI).

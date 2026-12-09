@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import type { Display } from '../gpu/display';
 import type { WarpEngine } from '../warp/engine';
-import { CLASSIC_MAX_DRAG, LIQUIFY_GRID, type LiquifyStroke, type BrushStyle, type LiquifyTool } from '../warp/liquify';
+import { LIQUIFY_GRID, type LiquifyStroke, type BrushStyle, type LiquifyTool } from '../warp/liquify';
 import type { BrushHandlers } from './Viewport';
 
 export interface BrushSettings {
@@ -11,21 +11,28 @@ export interface BrushSettings {
   size: number; // 1..100
 }
 
-/** Brush radius on screen (CSS px): 10..120, independent of zoom (zoom in for fine work). */
-export const ringRadiusCss = (size: number) => 10 + size * 1.1;
+/** Brush radius on screen (CSS px): 10..70, independent of zoom (zoom in for fine work). */
+export const ringRadiusCss = (size: number) => 10 + size * 0.6;
 
 /** Dab spacing as a fraction of the radius. */
 const SPACING = 0.2;
 // No strength setting (like Meitu): amounts are fixed and each stroke is capped, so one
 // stroke cannot overdo it.
-/** Standard Push: content moves this fraction of the finger's path. */
-const PUSH_FOLLOW = 0.5;
+// Push limits keep every stroke fold-free (|move| well under the radius), so several
+// strokes can reshape a lot but cannot tear the picture.
+/** Standard Push: content moves this fraction of the finger's path... */
+const PUSH_FOLLOW = 0.35;
+/** ...up to this many radii in total per stroke. */
+const PUSH_STROKE_MAX = 0.5;
+/** Classic Push: content moves this fraction of the drag, at most CLASSIC_MAX_MOVE radii. */
+const CLASSIC_FOLLOW = 0.4;
+const CLASSIC_MAX_MOVE = 0.3;
 /** Enlarge/Shrink amount: first dab, per dab while moving, per second while held. */
 const FIRST_AMOUNT = 0.04;
 const MOVE_AMOUNT = 0.01;
 const HOLD_RATE = 0.5;
-/** Most Enlarge/Shrink one stroke can add (Standard and Classic): 2x / 1/1.5x at the centre. */
-const STROKE_MAX = 0.5;
+/** Most Enlarge/Shrink one stroke can add (Standard and Classic): 1.4x / 1/1.3x at the centre. */
+const STROKE_MAX = 0.3;
 /** Restore: each dab fully restores the brush centre (soft towards the rim). */
 const RESTORE_AMOUNT = 1;
 
@@ -107,12 +114,11 @@ export function useLiquifyBrush(
           let vy = ny - s.sy;
           const len = Math.hypot(vx, vy);
           if (s.tool === 'push') {
-            // One move of the start circle by the whole drag, capped so it never folds.
-            const max = s.radius * CLASSIC_MAX_DRAG;
-            if (len > max) {
-              vx *= max / len;
-              vy *= max / len;
-            }
+            // One move of the start circle by a fraction of the drag, capped.
+            const move = Math.min(len * CLASSIC_FOLLOW, s.radius * CLASSIC_MAX_MOVE);
+            const k = len > 0 ? move / len : 0;
+            vx *= k;
+            vy *= k;
             liq.drag(s.sx, s.sy, vx, vy);
           } else {
             // Drag distance sets the amount: full at one radius from the start.
@@ -130,7 +136,14 @@ export function useLiquifyBrush(
         while (dist >= step) {
           const px = s.x + ux * step;
           const py = s.y + uy * step;
-          if (tool === 'push') liq.dab(px, py, ux * step * PUSH_FOLLOW, uy * step * PUSH_FOLLOW);
+          if (tool === 'push') {
+            // Stroke budget in L units: s.used counts how far content has been pushed.
+            const m = Math.min(step * PUSH_FOLLOW, s.radius * PUSH_STROKE_MAX - s.used);
+            if (m > 1e-6) {
+              s.used += m;
+              liq.dab(px, py, ux * m, uy * m);
+            }
+          }
           else if (tool === 'restore') liq.dab(px, py, RESTORE_AMOUNT, 0);
           else sizeDab(px, py, MOVE_AMOUNT);
           s.x = px;

@@ -4,9 +4,11 @@
 // (the output at p now shows what the old output showed at q). Restore fades D to 0.
 // Every tool has two styles. Standard: dabs along the finger's path, the effect builds
 // up. Classic: one effect per stroke, centred where the finger came down and re-applied
-// from the stroke's start state on every move. Classic Push drags that circle by the
-// whole start->finger vector; Classic Enlarge/Shrink take their amount from how far the
+// from the stroke's start state on every move. Classic Push moves that circle by part of
+// the start->finger vector; Classic Enlarge/Shrink take their amount from how far the
 // finger has moved from the start. Restore is offered as Standard only (UI choice).
+// Push uses q = p - w(r)·v with w = (1 - r²)²: max |dw/dr| = 1.54/R, so a push stays
+// fold-free while |v| < 0.65 R (the brush caps keep it well below that).
 // Strokes are stored as data (their dabs), so the field can be rebuilt exactly for
 // undo/redo; a snapshot of the field is kept every SNAPSHOT_EVERY strokes.
 import { WarpField, sampleInto } from './field';
@@ -16,8 +18,6 @@ export const LIQUIFY_TOOLS: LiquifyTool[] = ['push', 'bloat', 'pinch', 'restore'
 export type BrushStyle = 'standard' | 'classic';
 /** What a stroke stores: the tool, prefixed with "classic-" for the Classic style. */
 export type StrokeKind = LiquifyTool | `classic-${LiquifyTool}`;
-/** Classic drags stop at this fraction of the radius (beyond it the warp would fold). */
-export const CLASSIC_MAX_DRAG = 0.9;
 
 export interface LiquifyStroke {
   readonly tool: StrokeKind;
@@ -205,8 +205,8 @@ export class LiquifyLayer {
   }
 
   private apply(kind: StrokeKind, radius: number, cx: number, cy: number, a: number, b: number): void {
-    // Classic Enlarge/Shrink/Restore use the same maths as one Standard dab.
-    const tool = kind === 'classic-push' ? kind : kind.startsWith('classic-') ? (kind.slice(8) as LiquifyTool) : kind;
+    // A Classic stroke is one Standard dab, re-applied from the stroke's start state.
+    const tool = kind.startsWith('classic-') ? (kind.slice(8) as LiquifyTool) : (kind as LiquifyTool);
     const f = this.field;
     const { n, fw, fh } = f;
     const cur = f.data;
@@ -217,7 +217,6 @@ export class LiquifyLayer {
     if (!box) return;
     const [x0, y0, x1, y1] = box;
     const out = this.tmp;
-    const v2 = a * a + b * b;
 
     for (let j = y0; j <= y1; j++) {
       const py = j / n;
@@ -240,13 +239,6 @@ export class LiquifyLayer {
         if (tool === 'push') {
           qx = px - w * a;
           qy = py - w * b;
-        } else if (tool === 'classic-push') {
-          // Gustafsson's local translation warp (1993): the circle at c is dragged by
-          // v = (a, b); weight ((R²-d²)/(R²-d²+|v|²))² keeps it fold-free for |v| < R.
-          const e = R2 - r2 * R2;
-          const k = e / (e + v2);
-          qx = px - k * k * a;
-          qy = py - k * k * b;
         } else {
           // bloat: sample closer to the centre (magnify); pinch: further out (shrink).
           const s = tool === 'bloat' ? 1 - a * w : 1 + a * w;
