@@ -187,10 +187,16 @@ fn softTop(x: f32) -> f32 {
 // u = intensity (0..1) scales the lightness reach and the colour, so u = 0 is the original.
 fn recolor(lab: vec3f, tgt: vec3f, mu: f32, sd: f32, u: f32) -> vec3f {
   let gap = tgt.x - mu;
-  let reach = select(0.4, 0.28, gap > 0.0) * u;
+  // Light "bleach" colours (silver, platinum, ash) go most of the way, like Meitu's;
+  // mid-tone fashion colours keep the v0.7.1 calibration.
+  let lift = mix(0.28, 0.9, smoothstep(0.62, 0.8, tgt.x));
+  let reach = select(0.4, lift, gap > 0.0) * u;
   let m2 = mu + sign(gap) * reach * (1.0 - exp(-abs(gap) / max(reach, 1e-4)));
-  let s = clamp((m2 + 0.05) / (mu + 0.05), 0.6, 2.0);
-  let r = 4.0 * max(sd, 0.03); // offsets beyond ~4 sd are glare, not strand texture
+  // Texture: offsets scale with the lightness ratio when darkening; when lightening only
+  // part of it (max 1.7), else grey strands and sheen go white.
+  let ratio = (m2 + 0.05) / (mu + 0.05);
+  let s = clamp(select(ratio, 1.0 + 0.6 * (ratio - 1.0), ratio > 1.0), 0.6, 1.7);
+  let r = 3.0 * max(sd, 0.03); // offsets beyond ~3 sd are glare or grey hairs, not strand texture
   let l = softTop(m2 + s * r * tanh((lab.x - mu) / r));
   let ct = length(tgt.yz);
   let k = min(1.0, 1.25 * u);
@@ -199,7 +205,9 @@ fn recolor(lab: vec3f, tgt: vec3f, mu: f32, sd: f32, u: f32) -> vec3f {
   return vec3f(l, ab);
 }
 
-fn hairLook(k: i32, lab: vec3f, t: f32) -> vec3f {
+// root: 0..1 where hair meets face skin; lightening is held back there (root shade), so
+// the hairline keeps a visible edge instead of a pale veil.
+fn hairLook(k: i32, lab: vec3f, t: f32, root: f32) -> vec3f {
   let c1 = u.hair[4 * k];
   let c2 = u.hair[4 * k + 1];
   let p = u.hair[4 * k + 2];
@@ -217,29 +225,31 @@ fn hairLook(k: i32, lab: vec3f, t: f32) -> vec3f {
     let l = res.x + p.y * (0.35 * hw * (1.0 - res.x) + 0.12 * (lab.x - mu));
     res = vec3f(l, res.yz * (1.0 - 0.35 * p.y * hw));
   }
+  if (res.x > lab.x) { res.x -= 0.3 * root * (res.x - lab.x); }
   return res;
 }
 
-// Student-t log-likelihood (diagonal scale, 4 degrees of freedom), as in refine.ts.
-fn tLogLik(x: vec3f, mu: vec3f, sd: vec3f) -> f32 {
-  let z = (x - mu) / sd;
-  return -3.5 * log(1.0 + dot(z, z) / 4.0) - log(sd.x * sd.y * sd.z);
-}
-
-// Share of hair in a pixel near face skin (person k's colour model): the larger of
-// - 1 - P(skin): two-class decision, keeps hair highlights that are lighter than the mean;
-// - unmixing: position of the pixel on the line from skin colour to the local hair colour,
-//   for pixels that are part fine hair, part skin (hairline, sparse fringe).
-fn hairShare(k: i32, lab: vec3f, labF: vec3f) -> f32 {
+// Share of hair in a pixel near face skin (person k's colour model): the pixel's position
+// on the line from the local skin colour to the local hair colour (linear unmixing), i.e.
+// how much of the pixel is hair. A two-class decision (v0.7) is not a mixing fraction:
+// half-skin pixels at the hairline got the full edit and turned brighter than both hair
+// and skin (a light outline). Local skin = the blurred background under the hair when it
+// looks like this person's skin (shadowed forehead), else the skin mean. Skin shading and
+// texture within ~1 skin spread along the line count as skin.
+fn hairShare(k: i32, lab: vec3f, labF: vec3f, labB: vec3f) -> f32 {
   let m0 = u.hm[4 * k];
   let m1 = u.hm[4 * k + 1];
   let m2 = u.hm[4 * k + 2];
   let skinMu = vec3f(m1.zw, m2.x);
-  let d = tLogLik(lab, m0.xyz, vec3f(m0.w, m1.xy)) - tLogLik(lab, skinMu, m2.yzw) + 0.847;
-  let pSkin = 1.0 / (1.0 + exp(clamp(d, -30.0, 30.0)));
-  let hs = labF - skinMu;
-  let mixT = clamp(dot(lab - skinMu, hs) / max(dot(hs, hs), 1e-4), 0.0, 1.0);
-  return max(1.0 - pSkin, mixT);
+  let skinSd = m2.yzw;
+  let sk = mix(labB, skinMu, smoothstep(2.0, 4.0, length((labB - skinMu) / skinSd)));
+  // The blurred hair colour is itself part skin at the hairline: pull it to the hair class.
+  let hr = mix(labF, m0.xyz, smoothstep(0.5, 1.5, length((labF - m0.xyz) / vec3f(m0.w, m1.xy))));
+  let hs = hr - sk;
+  let n = sqrt(max(dot(hs, hs), 1e-6));
+  let t = clamp(dot(lab - sk, hs) / (n * n), 0.0, 1.0);
+  let dead = clamp(skinSd.x / n, 0.0, 0.3);
+  return clamp((t - dead) / (1.0 - dead), 0.0, 1.0);
 }
 
 // Hair alpha at full resolution. Where the segmenter sees only a soft blob (wisps
@@ -267,6 +277,7 @@ fn editAlpha(uv: vec2f, i: vec3f, labI: vec3f, labF: vec3f, o: vec4f) -> f32 {
   let zt = textureSampleLevel(hairT, smp, uv, 0.0);
   let zone = zt.g;
   if (ag < 0.002 || zone < 0.002) { return ag; }
+  let labB = toOklab(textureSampleLevel(bgH, smp, uv, 0.0).rgb);
   var share = 0.0;
   var gate = 0.0;
   var sw = 0.0;
@@ -274,7 +285,7 @@ fn editAlpha(uv: vec2f, i: vec3f, labI: vec3f, labF: vec3f, o: vec4f) -> f32 {
     let w = o[k];
     let g = u.hm[4 * k + 3].x;
     if (w > 0.002 && g > 0.0) {
-      share += w * hairShare(k, labI, labF);
+      share += w * hairShare(k, labI, labF, labB);
       gate += w * g;
     }
     sw += w;
@@ -315,13 +326,13 @@ fn hairEdit(i: vec3f, uv: vec2f) -> vec3f {
   var a = editAlpha(uv, i, labI, labF, o);
   if (a < 0.002) { return i; }
   a *= mix(hairColoured(labI, o), 1.0, smoothstep(0.9, 0.98, hairMatte(uv, i)));
-  let t = textureSampleLevel(hairT, smp, uv, 0.0).r;
+  let zt = textureSampleLevel(hairT, smp, uv, 0.0);
   let f = decontam(fgH, bgH, uv, a, i);
   let lab = toOklab(f);
   var d = vec3f(0.0);
   for (var k = 0; k < 4; k++) {
     let w = o[k];
-    if (w > 0.002 && u.hair[4 * k + 2].w > 0.5) { d += w * (fromOklab(hairLook(k, lab, t)) - f); }
+    if (w > 0.002 && u.hair[4 * k + 2].w > 0.5) { d += w * (fromOklab(hairLook(k, lab, zt.r, zt.g)) - f); }
   }
   return clamp(i + a * d, vec3f(0.0), vec3f(1.0));
 }
@@ -369,14 +380,14 @@ fn volColour(uv: vec2f, i: vec3f, hm: f32) -> vec3f {
   let f = decontam(fgH, bgH, uv, hm, i);
   if (u.mask.z < 0.5) { return f; }
   let o = textureSampleLevel(ownH, smp, uv, 0.0);
-  let t = textureSampleLevel(hairT, smp, uv, 0.0).r;
+  let zt = textureSampleLevel(hairT, smp, uv, 0.0);
   let lab = toOklab(f);
   var d = vec3f(0.0);
   var sw = 0.0;
   for (var k = 0; k < 4; k++) {
     let w = o[k] * u.hair[4 * k + 3].x;
     sw += w;
-    if (w > 0.002 && u.hair[4 * k + 2].w > 0.5) { d += w * (fromOklab(hairLook(k, lab, t)) - f); }
+    if (w > 0.002 && u.hair[4 * k + 2].w > 0.5) { d += w * (fromOklab(hairLook(k, lab, zt.r, zt.g)) - f); }
   }
   return clamp(f + d / max(sw, 1e-3), vec3f(0.0), vec3f(1.0));
 }
@@ -402,6 +413,14 @@ const KEY = vec3f(0.0, 0.85, 0.3);
 
 fn maskView(uv: vec2f, i: vec3f, c: vec3f, vol: vec3f) -> vec3f {
   let v = u.mask.x;
+  if (v > 8.5) {
+    // Test view: raw edit alpha (r), segmentation matte (g), colour share zone (b).
+    let o = textureSampleLevel(ownH, smp, uv, 0.0);
+    let labI = toOklab(i);
+    let ag = hairMatte(uv, i);
+    let a = editAlpha(uv, i, labI, toOklab(textureSampleLevel(fgH, smp, uv, 0.0).rgb), o) * mix(hairColoured(labI, o), 1.0, smoothstep(0.9, 0.98, ag));
+    return vec3f(a, ag, textureSampleLevel(hairT, smp, uv, 0.0).g);
+  }
   if (v > 7.5) {
     // Volume: field strength (pink, full at 1.5% of the long side), new hair (green).
     let s = mix(c, vec3f(1.0, 0.22, 0.55), clamp(vol.x / 0.015, 0.0, 1.0) * 0.6);

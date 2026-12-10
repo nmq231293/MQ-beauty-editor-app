@@ -928,7 +928,8 @@ export function skinZone(faceSkin: Float32Array, w: number, h: number, heads: { 
   const out = new Uint8Array(n);
   const fs = downsample(faceSkin, w, h, ow, oh);
   const head = heads.length ? Math.max(...heads.map((c) => c.head)) : 0.25 * Math.max(ow, oh);
-  const r = Math.max(2, 0.08 * head);
+  // Wide enough for sideburns and temples (faded stubble over skin), not only the hairline.
+  const r = Math.max(2, 0.16 * head);
   const d = distanceTo(fs, 0.5, ow, oh);
   const z = new Float32Array(n);
   for (let i = 0; i < n; i++) z[i] = 1 - smoothstep(0.6 * r, r, d[i]);

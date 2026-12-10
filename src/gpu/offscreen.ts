@@ -69,9 +69,9 @@ function renderTo(
 /**
  * Render `source` (working colour space, export size) with the edit and warp layers.
  * `source` is freed right after upload when `freeSource` is set (saves memory on iPhone).
- * `masks` (the photo's person layer) is needed for hair edits.
+ * `masks` (the photo's person layer) is needed for hair edits. `maskView`: debug views (tests).
  */
-export async function renderEdited(source: HTMLCanvasElement, edit: EditState, layers: FieldLayers, freeSource = false, masks: MaskData | null = null): Promise<HTMLCanvasElement> {
+export async function renderEdited(source: HTMLCanvasElement, edit: EditState, layers: FieldLayers, freeSource = false, masks: MaskData | null = null, maskView = 0): Promise<HTMLCanvasElement> {
   const { device, maxTexture } = await getGpu();
   const w = source.width;
   const h = source.height;
@@ -81,7 +81,7 @@ export async function renderEdited(source: HTMLCanvasElement, edit: EditState, l
   if (freeSource) source.width = source.height = 0;
   const hair = masks ? hairUniform(edit.hair, masks.hairModel) : null;
   const mk = hair && masks ? uploadMasks(core, masks) : null;
-  const job = renderTo(core, image, w, h, layers, { adjust: edit.adjust, passthrough: false, hair }, mk);
+  const job = renderTo(core, image, w, h, layers, { adjust: edit.adjust, passthrough: false, hair, maskView: mk ? maskView : 0 }, mk);
   job.destroy.push(image);
   if (mk) job.destroy.push({ destroy: () => destroyMasks(mk) });
   try {

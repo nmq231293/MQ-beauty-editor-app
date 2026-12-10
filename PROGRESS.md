@@ -15,7 +15,7 @@ Test devices: iPhone 12 Pro Max (baseline; 4 GB limits kept as a conservative ta
 | 2b | Person layer (masks, edges, clean plate) | Part 1 (masks, edges, decontamination) done 2026-12-09 (v0.6.4; leftovers go to the Phase 5 manual fixes); part 2 (clean plate, Lock background) after Phase 5 | Opus 5.5 / high | Added in design review; delivered to the user as a "Lock background" (Khoá nền) toggle like Meitu's |
 | 3 | Face tools | Not started | Opus 5.5 / high, then Sonnet for tuning | |
 | 4 | Body and posture | Not started | Opus 5.5 / high, then Sonnet for tuning | |
-| 5 | Hair | Part 1 (colour, ombré, shine) built 2026-12-09 (v0.7.0); v0.7.1 recalibrated after the 14 Pro Max test, user confirmed better 2026-12-10; Hair volume (more volume only) built 2026-12-10 as v0.8.0, testing on iPhone; part 2 manual fixes ("this is her hair" scribble, add/erase hair brush) next | Opus 5.5 / high, then Sonnet for tuning | Less volume / flatter hair and hairline warps need the clean plate (2b part 2) |
+| 5 | Hair | Part 1 (colour, ombré, shine) built 2026-12-09 (v0.7.0); v0.7.1 recalibrated after the 14 Pro Max test, user confirmed better 2026-12-10; Hair volume (more volume only) built 2026-12-10 as v0.8.0, OK on the 14 Pro Max (12 Pro Max pending); v0.8.1 fixes the hair colour edges found in the Meitu comparison; part 2 manual fixes ("this is her hair" scribble, add/erase hair brush) next | Opus 5.5 / high, then Sonnet for tuning | Less volume / flatter hair and hairline warps need the clean plate (2b part 2) |
 | 6 | Polish and performance | Not started | Sonnet 5.5 / medium | |
 | 7 | Release | Not started | Sonnet 5.5 / medium | |
 
@@ -151,6 +151,10 @@ Status values: Not started, In progress, Testing on iPhone, Done.
 | 2026-12-10 | Hair volume v1 = more volume only (0–100 per person); growing hair only covers background, so no clean plate is needed |
 | 2026-12-10 | Hair volume field (refine worker, `src/vision/volume.ts`): backward D = c ∇(G_σ * A) × W per person, A = mask of all people pushed to 0/1, σ = 0.13 head, outline growth 0.08 head at 100 (≈ 7.4 % measured). W = share of nearby hair that is this person's × solid hair nearby (no growth of temple stubble) × away from face skin (hairline must not move) × above the shoulders × away from the frame edge. Jacobian kept ≤ 0.5 where hair can be seen: local smooth damping, global scale only as a fallback |
 | 2026-12-10 | Hair volume is its own field stage (4th field, applied first), not the face slot. Composite in the shader over the unwarped output E0: B0 = (E0 − a0 F0)/(1 − a0), out = a F1 + (1 − a) B0 with a = max(a0, a1) (hair only grows), F = decontaminated hair colour with the person's colour look. Identity at D = 0; background, skin and clothes never bend |
+| 2026-12-10 | Hair colour v0.8.1 (Meitu comparison on IMG_6675, user's Meitu export IMG_6727 vs ours IMG_6728 = Silver grey 80): Meitu regenerates the strands (fine-texture correlation with the original 0.10; ours 0.92), so parity means matching its lightness/contrast and clean edges, not its strands |
+| 2026-12-10 | Hair/skin zone alpha = linear unmixing between local skin (blurred background if skin-like, else the skin mean) and the hair class (blurred hair colour pulled to the class when it is part skin), with a dead zone of one skin spread. The v0.7 max(1 − P(skin), unmixing) used a classification as a mixing fraction: half-skin hairline pixels got the full edit and came out brighter than hair and skin (light outline, stair edges, painted sideburns) |
+| 2026-12-10 | Zone where colour decides widened from 8 % to 16 % of the head (sideburns, temples, ears); root shade: lightening held back 30 % in the zone so the hairline keeps an edge (Meitu's roots are ~0.1 L darker too) |
+| 2026-12-10 | Lightening: reach 0.28 → up to 0.9 for light "bleach" targets (smoothstep of target L 0.62–0.8; Lavender/Honey/mid tones keep the v0.7.1 calibration); texture slope 1 + 0.6 (ratio − 1), max 1.7 (was ratio, max 2.0), soft limit at 3 sd (was 4): grey strands and sheen no longer go white. New preset Platinum blonde (#ddcfb7) |
 | 2026-12-10 | Gain map follows the volume composite (moved hair takes its own gain; export uses the low-res hair matte stored in hairT.a) |
 ## Changelog
 
@@ -158,6 +162,7 @@ Newest first. One line per change, with the phase.
 
 | Date | Phase | Change |
 | --- | --- | --- |
+| 2026-12-10 | 5 | v0.8.1: hair colour edges fixed: no light outline at the hairline, sideburns keep their stubble texture, ears and skin no longer painted; light colours (Silver, Ash, new Platinum blonde) lift further with natural strand contrast (Platinum 100 on IMG_6675 matches Meitu's lightness and contrast); debug test view 9 (raw alpha) for the cloud harness |
 | 2026-12-10 | 5 | v0.8.0: Hair volume: new Volume tool in the Hair tab (0–100 per person) makes the hair fuller at its outline; background, face and clothes stay as they are; works with hair colour, undo/redo, exports and HDR; debug view Volume (pink = field, green = new hair) and volume % per person in the debug line |
 | 2026-12-10 | 5 | v0.7.1: hair colour recalibrated (reference: the user's own v0.7.0 exports with deeper settings): lightness moves part way to the colour with diminishing returns (no more pale wig look on dark hair), shadows kept, full colour strength (no cross-fade with the grey original), out-of-gamut colours lose chroma instead of shifting hue; hair-coloured test on the matte's soft edge removes the haze on dark wood next to dark hair; warmer Ash blonde |
 | 2026-12-09 | 5 | v0.7.0: Hair tab: hair colour (12 presets + custom picker, intensity), ombré (tips colour, length), shine, per person in group photos; skin between strands and at the hairline kept out by a hair/skin colour model; hair edits in exports; Reset hair; debug views Skin split and Root → tip |
@@ -197,7 +202,7 @@ Newest first. One line per change, with the phase.
 
 - Phase 5: v0.7.1 removed the haze on the dark wood beside dark hair (IMG_6675) by colour; a background of the same colour as the hair (brown hair on brown wood) still gets it → part 2 erase brush. Glasses arms at the temples are recoloured (grey metal looks like a hair highlight) → erase brush.
 - Phase 5: light colours on very dark hair stay mid-tone (silver on black reads as dark grey); Meitu parity not measured; pastel results would need bleach-like lifting, which looked fake in v0.7.0.
-- Phase 5: very short faded hair at the temples (skin + stubble) turns pale with light colours; the hairline keeps a slightly darker strip where the original had hairline shadow. Both look like real bleached hair more than like errors, but are not Meitu-clean.
+- Phase 5 (v0.8.1): Meitu regenerates hair strands (neural); we recolour the real strands, so messy/grey strands and the photo's own blur stay. Glasses arms at the temples are still lightened (grey metal = hair colour) → erase brush. In soft photos a sparse fringe over the forehead becomes a light veil (faithful to the blur). Lighter hair-colour highlights right next to skin (within the zone) get a little less of the edit.
 - Phase 5 volume: only more volume (no flatter hair; needs the clean plate). Inside the hair the strands near the outline are stretched up to ~30 % (smooth, no folds). Wisps and flyaways at the outline are stretched with it. Where a coloured object sits right behind the hair edge, its colour can tint the grown edge slightly (decontaminated colour estimate). Growth is limited to solid hair above the shoulders, so very short or thin hair grows little. Meitu parity not measured.
 - Phase 5: skin protection uses face skin only; skin between long strands over the neck or shoulders is not protected (body-skin class not used yet).
 - Phase 5: IMG_5673: the small patch of the middle woman's hair beside the right woman's chin still takes the right woman's colour (2b ownership leftover); part 2 scribble fixes it.
@@ -232,6 +237,29 @@ Newest first. One line per change, with the phase.
 - Cloud tests: headless Chrome needs `--enable-unsafe-swiftshader --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --disable-vulkan-fallback-to-gl-for-testing` for WebGPU canvases to show and read back (other flag sets render black). Frame times there are software rendering and say nothing about the phones.
 
 ## Test results
+
+### Phase 5 hair colour fix – cloud workspace, v0.8.1, 2026-12-10
+
+Reference: user's Meitu export IMG_6727 and our v0.8.0 export IMG_6728 (Silver grey, intensity 80) of IMG_6675; images pixel-aligned with the original (face/wall difference < 0.003 L). Our export reproduced in the cloud to median |ΔL| 0.007.
+
+| Check | Result |
+| --- | --- |
+| Hairline profile (x = 780 / 860, 1512-px scale), transition pixels L 0.44–0.60 | v0.8.0: 0.75–0.88 (brighter than skin 0.80 = outline); Meitu 0.61–0.70; v0.8.1 0.65–0.79, never above skin, no outline by eye |
+| Hair statistics (median L, sd, fine-texture sd, p5–p95) | Meitu 0.620 / 0.144 / 0.063 / 0.41–0.87; v0.8.0 Silver 80 0.467 / 0.120 / 0.072 / 0.29–0.69; v0.8.1 Silver 80 0.558 / 0.129 / 0.059; Platinum 80 0.584 / 0.134 / 0.060; Platinum 100 0.609 / 0.137 / 0.060 / 0.42–0.87 (b 0.031 vs Meitu 0.032) |
+| Sideburn, ear, specks beside the ear | Fixed: stubble texture kept, ear and background clean; glasses arm still lightened |
+| Burgundy 80 (darkening) | Unchanged overall (median 0.299 vs 0.303); hairline cleaner (no reddish outline) |
+| IMG_5673: Lavender, Honey, Platinum per person | Lavender/Honey: hairlines cleaner; right woman's sparse fringe: v0.8.0 jagged light outline and white specks → v0.8.1 soft light veil (the photo's own blur) |
+| Platinum + Volume 100 | Works; 0 changed pixels outside the hair band; volume covers the pink bar behind the head |
+| tsc, vite build | Pass |
+
+### Phase 5 hair colour fix – iPhone checklist (v0.8.1)
+
+| Check | 12 Pro Max | 14 Pro Max |
+| --- | --- | --- |
+| IMG_6675 with Silver grey and Platinum blonde (80 and 100): no light line at the hairline, sideburns look like light stubble, ears clean | | |
+| Dark colours (Burgundy, Chestnut) unchanged or better at the hairline | | |
+| Group photo with fringes: no outline, no specks near the eyes | | |
+| Slider drags still smooth with a colour on | | |
 
 ### Phase 5 hair volume – cloud workspace (headless Chrome, real MediaPipe models), v0.8.0, 2026-12-10
 
