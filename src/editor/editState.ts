@@ -25,6 +25,8 @@ export interface HairLook {
   amount: number; // 0..100, strength of colour and ombré
   length: number; // 0..100, how far up from the tips the ombré colour reaches
   shine: number; // 0..100
+  /** Fuller hair: outline growth, 0..100 (missing in looks made before v0.8.0). */
+  volume?: number;
 }
 
 export interface HairState {
@@ -44,7 +46,7 @@ export type AdjustKey = keyof AdjustState;
 
 export const ADJUST_KEYS: AdjustKey[] = ['exposure', 'contrast', 'saturation', 'warmth'];
 
-export const DEFAULT_LOOK: HairLook = Object.freeze({ color: null, tips: null, amount: 80, length: 50, shine: 0 });
+export const DEFAULT_LOOK: HairLook = Object.freeze({ color: null, tips: null, amount: 80, length: 50, shine: 0, volume: 0 });
 
 export const NEUTRAL_EDIT: EditState = Object.freeze({
   adjust: Object.freeze({ exposure: 0, contrast: 0, saturation: 0, warmth: 0 }),
@@ -53,13 +55,18 @@ export const NEUTRAL_EDIT: EditState = Object.freeze({
   hair: Object.freeze({ looks: Object.freeze([]) }),
 }) as EditState;
 
-/** The look changes the picture. */
+/** The look changes the hair's colour (colour, ombré, shine). */
 export function lookActive(l: HairLook | undefined): l is HairLook {
   return !!l && (((!!l.color || !!l.tips) && l.amount > 0) || l.shine > 0);
 }
 
+/** Volume 0..100 of a look (0 when unset). */
+export function volumeOf(l: HairLook | undefined): number {
+  return l?.volume ?? 0;
+}
+
 export function hairActive(h: HairState): boolean {
-  return h.looks.some(lookActive);
+  return h.looks.some((l) => lookActive(l) || volumeOf(l) > 0);
 }
 
 function sameColor(a: HairColor | null, b: HairColor | null): boolean {
@@ -69,7 +76,7 @@ function sameColor(a: HairColor | null, b: HairColor | null): boolean {
 function sameLook(x: HairLook | undefined, y: HairLook | undefined): boolean {
   const a = x ?? DEFAULT_LOOK;
   const b = y ?? DEFAULT_LOOK;
-  return sameColor(a.color, b.color) && sameColor(a.tips, b.tips) && a.amount === b.amount && a.length === b.length && a.shine === b.shine;
+  return sameColor(a.color, b.color) && sameColor(a.tips, b.tips) && a.amount === b.amount && a.length === b.length && a.shine === b.shine && volumeOf(a) === volumeOf(b);
 }
 
 function sameHair(a: HairState, b: HairState): boolean {

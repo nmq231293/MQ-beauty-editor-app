@@ -50,7 +50,7 @@ function renderTo(
     lod: 0,
     wl,
     hl,
-    layers: layers.map((f) => (f ? f.n : 0)) as [number, number, number],
+    layers: layers.map((f) => (f ? f.n : 0)) as [number, number, number, number],
     clearOutside: false,
     toSrgb: false,
     gain: null,
@@ -100,8 +100,11 @@ export async function renderEdited(source: HTMLCanvasElement, edit: EditState, l
   }
 }
 
-/** Warp a gain map (already at its export size) with the same field layers. */
-export async function warpGainMap(gm: InternalGainMap, layers: FieldLayers): Promise<InternalGainMap> {
+/**
+ * Warp a gain map (already at its export size) with the same field layers. Hair volume
+ * also needs the edit and the person layer (moved hair takes its own gain).
+ */
+export async function warpGainMap(gm: InternalGainMap, layers: FieldLayers, edit: EditState | null = null, masks: MaskData | null = null): Promise<InternalGainMap> {
   if (!hasWarp(layers)) return gm;
   const { device } = await getGpu();
   const core = getCore(device);
@@ -120,8 +123,11 @@ export async function warpGainMap(gm: InternalGainMap, layers: FieldLayers): Pro
     rgba[i * 4 + 3] = 255;
   }
   device.queue.writeTexture({ texture: image }, rgba, { bytesPerRow: w * 4 }, [w, h]);
-  const job = renderTo(core, image, w, h, layers, { adjust: null, passthrough: true });
+  const hair = layers[3] && edit && masks ? hairUniform(edit.hair, masks.hairModel) : null;
+  const mk = hair && masks ? uploadMasks(core, masks) : null;
+  const job = renderTo(core, image, w, h, layers, { adjust: null, passthrough: true, hair }, mk);
   job.destroy.push(image);
+  if (mk) job.destroy.push({ destroy: () => destroyMasks(mk) });
   try {
     const data = new Uint8Array(w * h * channels);
     await readTexture(core, job.out, w, h, (y, rows, px) => {

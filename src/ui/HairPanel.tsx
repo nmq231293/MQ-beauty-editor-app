@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Ban, Blend, Eye, EyeOff, Palette, RotateCw, Sparkle, User, type LucideIcon } from 'lucide-react';
+import { Ban, Blend, Cloud, Eye, EyeOff, Palette, RotateCw, Sparkle, User, type LucideIcon } from 'lucide-react';
 import { useI18n, type MessageKey } from '../i18n';
-import { DEFAULT_LOOK, withHairLook, type EditState, type HairLook } from '../editor/editState';
+import { DEFAULT_LOOK, volumeOf, withHairLook, type EditState, type HairLook } from '../editor/editState';
 import { customColor, HAIR_PRESETS, presetColor, swatchHex, type HairColor } from '../hair/color';
 import { MODEL_DOWNLOAD_MB, gpuPreferred } from '../vision/models';
 import type { PersonLayerState } from './usePersonLayer';
@@ -17,13 +17,15 @@ export const MASK_VIEWS: { id: number; label: MessageKey }[] = [
   { id: 5, label: 'hair.view.matte' },
   { id: 6, label: 'hair.view.skin' },
   { id: 7, label: 'hair.view.rootTip' },
+  { id: 8, label: 'hair.view.volume' },
 ];
 
-type HairTool = 'color' | 'ombre' | 'shine';
+type HairTool = 'color' | 'ombre' | 'shine' | 'volume';
 const TOOLS: { id: HairTool; icon: LucideIcon }[] = [
   { id: 'color', icon: Palette },
   { id: 'ombre', icon: Blend },
   { id: 'shine', icon: Sparkle },
+  { id: 'volume', icon: Cloud },
 ];
 
 interface Props {
@@ -42,7 +44,7 @@ interface Props {
   onRefined: (v: boolean) => void;
 }
 
-/** Hair tab: colour, ombré and shine for the selected person's hair. */
+/** Hair tab: colour, ombré, shine and volume for the selected person's hair. */
 export function HairPanel(props: Props) {
   const { state, person, onPerson, edit, onPreview, onCommit, debug } = props;
   const { t } = useI18n();
@@ -84,7 +86,8 @@ export function HairPanel(props: Props) {
   const look: HairLook = edit.hair.looks[k] ?? DEFAULT_LOOK;
   const preview = (patch: Partial<HairLook>) => onPreview(withHairLook(edit, k, patch));
   const commit = (patch: Partial<HairLook>) => onCommit(withHairLook(edit, k, patch));
-  const used: Record<HairTool, boolean> = { color: !!look.color, ombre: !!look.tips, shine: look.shine > 0 };
+  const used: Record<HairTool, boolean> = { color: !!look.color, ombre: !!look.tips, shine: look.shine > 0, volume: volumeOf(look) > 0 };
+  const noOutline = !layer.maps.hairVol.fields[k];
   const colorName = (c: HairColor | null) => (!c ? '' : c.id.startsWith('custom:') ? t('hair.custom') : t(`hair.color.${c.id}` as MessageKey));
 
   return (
@@ -158,8 +161,26 @@ export function HairPanel(props: Props) {
         <Slider label={t('hair.shine')} value={look.shine} min={0} max={100} onChange={(v) => preview({ shine: v })} onCommit={(v) => commit({ shine: v })} />
       )}
 
+      {tool === 'volume' && (
+        <Slider
+          label={t('hair.volume')}
+          value={volumeOf(look)}
+          min={0}
+          max={100}
+          disabled={noOutline}
+          onChange={(v) => preview({ volume: v })}
+          onCommit={(v) => commit({ volume: v })}
+        />
+      )}
+
       <p className="muted small panel-hint">
-        {n === 0 ? t('hair.noPose') : (tool === 'color' && !look.color) || (tool === 'ombre' && !look.tips) ? t('hair.pickFirst') : t(`hair.hint.${tool}` as MessageKey)}
+        {n === 0
+          ? t(tool === 'volume' ? 'hair.volumeNoPerson' : 'hair.noPose')
+          : tool === 'volume' && noOutline
+            ? t('hair.volumeNone')
+            : (tool === 'color' && !look.color) || (tool === 'ombre' && !look.tips)
+              ? t('hair.pickFirst')
+              : t(`hair.hint.${tool}` as MessageKey)}
       </p>
 
       {debug && <DebugBox {...props} />}
@@ -223,10 +244,14 @@ function DebugBox({ state, debugView, onDebugView, showHair, onShowHair, refined
   const r = (v: number | undefined) => Math.round(v ?? 0);
   const m = layer.maps.hairModel;
   const f = (v: number) => v.toFixed(2);
+  const vol = layer.maps.hairVol.info;
+  const head = (k: number) => Math.max(1e-6, layer.persons[k].head);
   const stats = layer.persons
     .map((_, k) => {
       const o = k * 16;
-      return `#${k + 1} hair L ${f(m[o])}±${f(m[o + 3])}, skin L ${f(m[o + 6])}±${f(m[o + 9])}, gate ${f(m[o + 12])}`;
+      const v = vol[k];
+      const grow = v ? `, volume ${Math.round((100 * v.grow) / head(k))}% head (J ${f(v.jac)}${v.scale < 1 ? ` → ×${f(v.scale)}` : ''})` : '';
+      return `#${k + 1} hair L ${f(m[o])}±${f(m[o + 3])}, skin L ${f(m[o + 6])}±${f(m[o + 9])}, gate ${f(m[o + 12])}${grow}`;
     })
     .join(' · ');
   return (

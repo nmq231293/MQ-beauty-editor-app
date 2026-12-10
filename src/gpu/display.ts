@@ -47,11 +47,7 @@ export class Display {
   private image: any;
   private gainTex: any = null;
   private gainMap: InternalGainMap | null = null;
-  private slots: FieldSlot[] = [
-    { field: null, tex: null, texFor: null },
-    { field: null, tex: null, texFor: null },
-    { field: null, tex: null, texFor: null },
-  ];
+  private slots: FieldSlot[] = [0, 1, 2, 3].map(() => ({ field: null, tex: null, texFor: null }));
   private bind: any = null;
   private masks: MaskTextures | null = null;
   private masksFor: MaskData | null = null;
@@ -155,7 +151,7 @@ export class Display {
   }
 
   setLayers(layers: FieldLayers): void {
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i];
       const f = layers[i];
       if (s.field === f) continue;
@@ -241,7 +237,7 @@ export class Display {
       clearOutside: true,
       passthrough: false,
       adjust: this.original ? null : edit.adjust,
-      layers: this.slots.map((s) => (warpOn && s.field && s.tex ? s.field.n : 0)) as [number, number, number],
+      layers: this.slots.map((s) => (warpOn && s.field && s.tex ? s.field.n : 0)) as [number, number, number, number],
       gain: this.hdr ? this.gainMap : null,
       toSrgb: this.toSrgb,
       maskView: this.masks && !this.original ? this.maskView : 0,

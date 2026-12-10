@@ -211,6 +211,12 @@
   "hair.hint.color": "Tap a colour; the slider sets how strong it is. The last swatch opens a colour picker. Hold Compare to see the original.",
   "hair.hint.ombre": "Pick the colour for the tips; the roots keep the Colour choice or the natural colour. The slider sets how far up the tips colour goes.",
   "hair.hint.shine": "Brightens the shiny strands for a glossier look.",
+  "hair.tool.volume": "Volume",
+  "hair.volume": "Volume",
+  "hair.hint.volume": "Makes the hair fuller at its outline. The background, face and clothes stay as they are.",
+  "hair.volumeNone": "No hair outline found for this person.",
+  "hair.volumeNoPerson": "Volume needs a detected person.",
+  "hair.view.volume": "Volume",
   "hair.pickFirst": "Pick a colour above to use the slider.",
   "hair.debugStats": "Colour model (OKLab): {stats}"
 }

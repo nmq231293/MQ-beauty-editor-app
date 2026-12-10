@@ -211,6 +211,12 @@
   "hair.hint.color": "Chạm vào một màu; thanh trượt chỉnh độ đậm. Ô cuối mở bảng chọn màu. Giữ So sánh để xem ảnh gốc.",
   "hair.hint.ombre": "Chọn màu cho phần ngọn; chân tóc giữ màu đã chọn ở Màu tóc hoặc màu tự nhiên. Thanh trượt chỉnh màu ngọn lên cao đến đâu.",
   "hair.hint.shine": "Làm sáng các sợi tóc bóng để tóc trông óng mượt hơn.",
+  "hair.tool.volume": "Tóc bồng",
+  "hair.volume": "Độ bồng",
+  "hair.hint.volume": "Làm tóc bồng hơn ở viền tóc. Nền, khuôn mặt và quần áo giữ nguyên.",
+  "hair.volumeNone": "Không tìm thấy viền tóc của người này.",
+  "hair.volumeNoPerson": "Tóc bồng cần nhận ra được một người trong ảnh.",
+  "hair.view.volume": "Độ bồng",
   "hair.pickFirst": "Hãy chọn một màu ở trên để dùng thanh trượt.",
   "hair.debugStats": "Mô hình màu (OKLab): {stats}"
 }

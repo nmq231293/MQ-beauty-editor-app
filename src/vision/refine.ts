@@ -6,6 +6,7 @@
 // - Ownership: which detected person each pixel belongs to (smoothed pose masks).
 // - Hair colour model (hair vs skin) and the root-to-tip coordinate for ombré.
 import { pixelOklab } from '../hair/color';
+import { hairVolumeBase, type HairVolumeBase } from './volume';
 
 /** Mean over a (2r+1)^2 box, clamped at the borders (divides by the pixels inside). */
 export function boxMean(src: Float32Array, w: number, h: number, r: number, out: Float32Array, tmp: Float32Array): void {
@@ -763,8 +764,10 @@ export interface RefineOutput {
   own: Uint8Array;
   /** Ownership used for hair (hair-only geodesic pass), same size as `own`. */
   ownHair: Uint8Array;
-  /** rgba8, same size as `own`: r = root (0) -> tips (255) along the hair, g = zone where hair meets face skin, b = inner face. */
+  /** rgba8, same size as `own`: r = root (0) -> tips (255) along the hair, g = zone where hair meets face skin, b = inner face, a = hair matte (low-res, for the gain map). */
   hairT: Uint8Array;
+  /** Hair volume base fields per person (Volume 100). */
+  hairVol: HairVolumeBase;
   /** Hair and skin colour model per person (HAIR_MODEL_FLOATS each, see hairColorModel). */
   hairModel: Float32Array;
   ow: number;
@@ -807,14 +810,19 @@ export function refine(inp: RefineInput): RefineOutput {
   const tCoord = hairCoordinate(aH, w, h, ownHair, heads, ow, oh);
   const zone = skinZone(inp.faceSkin, w, h, heads, ow, oh);
   const inner = innerFace(inp.persons, ow, oh);
+  const hairLow = downsample(aH, w, h, ow, oh);
   const hairT = new Uint8Array(ow * oh * 4);
   for (let i = 0; i < ow * oh; i++) {
     hairT[i * 4] = tCoord[i];
     hairT[i * 4 + 1] = zone[i];
     hairT[i * 4 + 2] = inner[i];
+    hairT[i * 4 + 3] = Math.round(Math.min(1, Math.max(0, hairLow[i])) * 255);
   }
   const hairModel = hairColorModel(inp.rgba, w, h, aH, inp.faceSkin, own, ownHair, ow, oh, inp.p3, Math.min(4, inp.persons.length));
   ms.hair = now() - t;
+  t = now();
+  const hairVol = hairVolumeBase(aP, aH, inp.faceSkin, w, h, ownHair, inp.persons, ow, oh);
+  ms.volume = now() - t;
   return {
     coefPerson: toHalf(cP),
     coefHair: toHalf(cH),
@@ -828,6 +836,7 @@ export function refine(inp: RefineInput): RefineOutput {
     ownHair,
     hairT,
     hairModel,
+    hairVol,
     ow,
     oh,
     ms,
@@ -962,7 +971,7 @@ export function innerFace(persons: PersonSeed[], ow: number, oh: number): Uint8A
 }
 
 /** Chamfer (3-4) distance in px to the nearest pixel with v >= thr. */
-function distanceTo(v: Float32Array, thr: number, w: number, h: number): Float32Array {
+export function distanceTo(v: Float32Array, thr: number, w: number, h: number): Float32Array {
   const INF = 1e9;
   const d = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) d[i] = v[i] >= thr ? 0 : INF;

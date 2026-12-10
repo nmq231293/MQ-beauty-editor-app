@@ -1,6 +1,7 @@
 // The one render pipeline used for the screen and for exports (WGSL).
 // Per output pixel: output position -> warp chain (liquify, body, face fields) ->
-// sample the original -> hair looks -> colour adjustments -> optional mask view -> optional HDR gain.
+// sample the original -> hair looks -> hair volume (moved hair over the unwarped
+// picture) -> colour adjustments -> optional mask view -> optional HDR gain.
 // Person/hair masks live in source-image coordinates at the analysis size and are
 // evaluated per pixel (guided-filter coefficients, Blur-Fusion colour), so they follow
 // the warps and serve every output size.
@@ -10,6 +11,8 @@
 import { get2d, workingColorSpace } from '../editor/canvas';
 import type { AdjustState } from '../editor/editState';
 import type { InternalGainMap } from '../hdr/gainmap';
+import type { HairUniform } from '../hair/uniform';
+import type { HairVolumeBase } from '../vision/volume';
 import { GPU_BUF, GPU_MAP, GPU_TEX } from './device';
 
 const SHADER = /* wgsl */ `
@@ -18,16 +21,16 @@ struct U {
   size: vec4f,     // image w, h (L units), clear outside, passthrough
   adj: vec4f,      // exposure (stops), contrast, saturation, warmth
   flags: vec4f,    // warp, colour, gain, to sRGB
-  layers: vec4f,   // grid cells per L unit of field 0 (liquify), 1 (body), 2 (face); 0 = off
+  layers: vec4f,   // grid cells per L unit of field 0 (liquify), 1 (body), 2 (face), 3 (hair volume); 0 = off
   gmin: vec4f,
   gmax: vec4f,
   gammaInv: vec4f,
   offSdr: vec4f,
   offHdr: vec4f,
   gmisc: vec4f,    // weight, channels
-  mask: vec4f,     // view (0 off, 1 hair, 2 people, 3 person edges, 4 hair edges, 5 matte), selected person (-1 all), hair edit, working space is sRGB (else Display P3)
+  mask: vec4f,     // view (0 off, 1 hair, 2 people, 3 person edges, 4 hair edges, 5 matte, 6 skin, 7 root-tip, 8 volume), selected person (-1 all), hair colour edit, working space is sRGB (else Display P3)
   // Hair look of person k: [4k] colour (OKLab) + on, [4k+1] tips colour + on,
-  // [4k+2] ombre length, shine, amount, active.
+  // [4k+2] ombre length, shine, amount, active, [4k+3].x volume on.
   hair: array<vec4f, 16>,
   // Colour model of person k (refine.ts hairColorModel): [4k] hair mu L a b, sd L,
   // [4k+1] hair sd a b, skin mu L a, [4k+2] skin mu b, sd L a b, [4k+3] gate, valid.
@@ -48,7 +51,8 @@ struct U {
 @group(0) @binding(12) var bgH: texture_2d<f32>;
 @group(0) @binding(13) var own: texture_2d<f32>; // share of persons 0..3 (rgba)
 @group(0) @binding(14) var ownH: texture_2d<f32>; // same, for hair (hair-only geodesic pass)
-@group(0) @binding(15) var hairT: texture_2d<f32>; // r: root (0) -> tips (1) along the hair, g: hair meets face skin, b: inner face
+@group(0) @binding(15) var hairT: texture_2d<f32>; // r: root (0) -> tips (1) along the hair, g: hair meets face skin, b: inner face, a: low-res hair matte
+@group(0) @binding(16) var f3: texture_2d<f32>;    // hair volume field
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   var p = array<vec2f, 3>(vec2f(-1.0, -3.0), vec2f(-1.0, 1.0), vec2f(3.0, 1.0));
@@ -332,10 +336,77 @@ fn skinView(uv: vec2f, i: vec3f, c: vec3f) -> vec3f {
   return mix(mix(c, vec3f(1.0, 0.22, 0.55), 0.65 * a), vec3f(1.0, 0.85, 0.0), 0.8 * cut);
 }
 
+// ---- hair volume ----
+// The volume field moves hair outward (backward map q1 = q0 + D(q0), D points into the
+// person). Only the hair of people with Volume on is moved, and it is composited over
+// the unwarped picture E0 (the normal output at q0), so background, skin and clothes
+// never bend. With a = hair alpha and F = edited hair colour, E0 = a0 F0 + (1 - a0) B0,
+// so the picture under that hair is B0 = (E0 - a0 F0) / (1 - a0), and the output is
+// a F1 + (1 - a) B0 with a = max(a0, a1): hair only grows, never recedes. At D = 0 this
+// is exactly E0.
+
+// Share of the hair here that belongs to people with Volume on.
+fn volOwners(uv: vec2f) -> f32 {
+  let o = textureSampleLevel(ownH, smp, uv, 0.0);
+  var w = 0.0;
+  for (var k = 0; k < 4; k++) { w += o[k] * u.hair[4 * k + 3].x; }
+  return min(w, 1.0);
+}
+
+// Hair alpha of those people (matte, haze test on the soft edge as in hairEdit).
+fn volAlpha(uv: vec2f, i: vec3f) -> vec2f {
+  let wv = volOwners(uv);
+  if (wv < 0.002) { return vec2f(0.0); }
+  let hm = hairMatte(uv, i);
+  if (hm < 0.002) { return vec2f(0.0, hm); }
+  let o = textureSampleLevel(ownH, smp, uv, 0.0);
+  let hc = mix(hairColoured(toOklab(i), o), 1.0, smoothstep(0.9, 0.98, hm));
+  return vec2f(hm * wv * hc, hm);
+}
+
+// Decontaminated hair colour of the Volume people, with their colour look applied.
+fn volColour(uv: vec2f, i: vec3f, hm: f32) -> vec3f {
+  let f = decontam(fgH, bgH, uv, hm, i);
+  if (u.mask.z < 0.5) { return f; }
+  let o = textureSampleLevel(ownH, smp, uv, 0.0);
+  let t = textureSampleLevel(hairT, smp, uv, 0.0).r;
+  let lab = toOklab(f);
+  var d = vec3f(0.0);
+  var sw = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let w = o[k] * u.hair[4 * k + 3].x;
+    sw += w;
+    if (w > 0.002 && u.hair[4 * k + 2].w > 0.5) { d += w * (fromOklab(hairLook(k, lab, t)) - f); }
+  }
+  return clamp(f + d / max(sw, 1e-3), vec3f(0.0), vec3f(1.0));
+}
+
+// Returns the composited colour and the moved-hair alpha a (a0 in w for the debug view).
+struct Vol { c: vec3f, a: f32, a0: f32 };
+fn volume(e0: vec3f, i0: vec3f, uv0: vec2f, uv1: vec2f) -> Vol {
+  let v0 = volAlpha(uv0, i0);
+  let i1 = textureSampleLevel(img, smp, uv1, u.map.w).rgb;
+  let v1 = volAlpha(uv1, i1);
+  let a = max(v0.x, v1.x);
+  if (a < 0.002) { return Vol(e0, 0.0, v0.x); }
+  let f1 = volColour(uv1, i1, v1.y);
+  var under = e0;
+  if (v0.x > 0.002) {
+    let f0 = volColour(uv0, i0, v0.y);
+    under = clamp((e0 - v0.x * f0) / max(1.0 - v0.x, 0.02), vec3f(0.0), vec3f(1.0));
+  }
+  return Vol(mix(under, f1, a), a, v0.x);
+}
+
 const KEY = vec3f(0.0, 0.85, 0.3);
 
-fn maskView(uv: vec2f, i: vec3f, c: vec3f) -> vec3f {
+fn maskView(uv: vec2f, i: vec3f, c: vec3f, vol: vec3f) -> vec3f {
   let v = u.mask.x;
+  if (v > 7.5) {
+    // Volume: field strength (pink, full at 1.5% of the long side), new hair (green).
+    let s = mix(c, vec3f(1.0, 0.22, 0.55), clamp(vol.x / 0.015, 0.0, 1.0) * 0.6);
+    return mix(s, KEY, 0.75 * clamp(vol.y - vol.z, 0.0, 1.0));
+  }
   if (v < 1.5) {
     let a = hairMatte(uv, i) * ownerHair(uv);
     return mix(c, vec3f(1.0, 0.22, 0.55), 0.6 * a);
@@ -367,18 +438,34 @@ fn maskView(uv: vec2f, i: vec3f, c: vec3f) -> vec3f {
   var q = p;
   if (u.flags.x > 0.5) { q = warp(p); }
   let uv = q / u.size.xy;
+  var dh = vec2f(0.0);
+  if (u.layers.w > 0.0) { dh = field(f3, u.layers.w, q); }
+  let moved = dot(dh, dh) > 1e-14;
+  let uv1 = (q + dh) / u.size.xy;
   let src = textureSampleLevel(img, smp, uv, u.map.w);
-  if (u.size.w > 0.5) { return src; } // passthrough: gain-map warp for export
+  if (u.size.w > 0.5) {
+    // Passthrough: gain-map warp for export; moved hair by the low-res hair matte.
+    if (!moved) { return src; }
+    let a = max(textureSampleLevel(hairT, smp, uv, 0.0).a * volOwners(uv), textureSampleLevel(hairT, smp, uv1, 0.0).a * volOwners(uv1));
+    return mix(src, textureSampleLevel(img, smp, uv1, u.map.w), a);
+  }
 
   var c = src.rgb;
   if (u.mask.z > 0.5) { c = hairEdit(c, uv); }
+  var vol = Vol(c, 0.0, 0.0);
+  if (moved) {
+    vol = volume(c, src.rgb, uv, uv1);
+    c = vol.c;
+  }
   if (u.flags.y > 0.5) { c = adjust(c); }
   c = clamp(c, vec3f(0.0), vec3f(1.0));
-  if (u.mask.x > 0.5) { c = maskView(uv, src.rgb, c); }
+  if (u.mask.x > 0.5) { c = maskView(uv, src.rgb, c, vec3f(length(dh), vol.a, vol.a0)); }
 
   if (u.flags.z > 0.5) {
-    // ISO 21496-1: HDR = (SDR + k_sdr) * 2^gain - k_hdr. The gain map follows the warp.
+    // ISO 21496-1: HDR = (SDR + k_sdr) * 2^gain - k_hdr. The gain map follows the warp
+    // (moved hair takes its own gain).
     var g = textureSampleLevel(gmTex, smp, uv, 0.0).rgb;
+    if (vol.a > 0.0) { g = mix(g, textureSampleLevel(gmTex, smp, uv1, 0.0).rgb, vol.a); }
     if (u.gmisc.y < 2.0) { g = vec3f(g.r); }
     let logGain = mix(u.gmin.rgb, u.gmax.rgb, pow(g, u.gammaInv.rgb)) * u.gmisc.x;
     var hdr = (toLin(c) + u.offSdr.rgb) * exp2(logGain) - u.offHdr.rgb;
@@ -431,6 +518,7 @@ export function getCore(device: any): Core {
       { binding: 5, visibility: F, texture: { sampleType: 'unfilterable-float' } },
       { binding: 6, visibility: F, texture: { sampleType: 'unfilterable-float' } },
       ...[7, 8, 9, 10, 11, 12, 13, 14, 15].map((binding) => ({ binding, visibility: F, texture: { sampleType: 'float' } })),
+      { binding: 16, visibility: F, texture: { sampleType: 'unfilterable-float' } },
     ],
   });
   const T = GPU_TEX();
@@ -490,16 +578,16 @@ export interface DrawParams {
   clearOutside: boolean;
   passthrough: boolean;
   adjust: AdjustState | null;
-  /** Grid cells per L unit of each field layer, 0 = off. */
-  layers: [number, number, number];
+  /** Grid cells per L unit of each field layer (liquify, body, face, hair volume), 0 = off. */
+  layers: [number, number, number, number];
   gain: InternalGainMap | null;
   toSrgb: boolean;
-  /** Mask view (screen only): 0 off, 1 hair, 2 people, 3 person edges, 4 hair edges, 5 matte, 6 skin split, 7 hair root-tip. */
+  /** Mask view (screen only): 0 off, 1 hair, 2 people, 3 person edges, 4 hair edges, 5 matte, 6 skin split, 7 hair root-tip, 8 volume. */
   maskView?: number;
   /** Selected person index, -1 = everyone. */
   person?: number;
-  /** Hair looks + colour model (hair/uniform.ts); needs the masks bound. */
-  hair?: Float32Array | null;
+  /** Hair looks, volume flags + colour model (hair/uniform.ts); needs the masks bound. */
+  hair?: HairUniform | null;
 }
 
 function rep(v: number[]): [number, number, number, number] {
@@ -512,9 +600,10 @@ export function writeUniforms(u: Float32Array, p: DrawParams): Float32Array {
   u.set([p.wl, p.hl, p.clearOutside ? 1 : 0, p.passthrough ? 1 : 0], 4);
   const a = p.adjust;
   if (a) u.set([(a.exposure / 100) * 1.5, 1 + (a.contrast / 100) * 0.5, 1 + a.saturation / 100, a.warmth / 100], 8);
-  const warp = p.layers.some((n) => n > 0);
+  const warp = p.layers.slice(0, 3).some((n) => n > 0);
   u.set([warp ? 1 : 0, a ? 1 : 0, p.gain ? 1 : 0, p.toSrgb ? 1 : 0], 12);
-  u.set([p.layers[0], p.layers[1], p.layers[2], 0], 16);
+  // The hair volume field needs the masks; without them it stays off.
+  u.set([p.layers[0], p.layers[1], p.layers[2], p.hair ? p.layers[3] : 0], 16);
   if (p.gain) {
     const m = p.gain.metadata;
     u.set(rep(m.gainMapMin), 20);
@@ -527,8 +616,8 @@ export function writeUniforms(u: Float32Array, p: DrawParams): Float32Array {
     u[40] = 1;
     u[41] = p.gain.channels;
   }
-  u.set([p.maskView ?? 0, p.person ?? -1, p.hair ? 1 : 0, workingColorSpace() === 'srgb' ? 1 : 0], 44);
-  if (p.hair) u.set(p.hair, 48);
+  u.set([p.maskView ?? 0, p.person ?? -1, p.hair?.looks ? 1 : 0, workingColorSpace() === 'srgb' ? 1 : 0], 44);
+  if (p.hair) u.set(p.hair.data, 48);
   return u;
 }
 
@@ -652,6 +741,8 @@ export interface MaskData {
   hairT: Uint8Array;
   /** Hair/skin colour model per person (refine.ts hairColorModel). */
   hairModel: Float32Array;
+  /** Hair volume base fields (vision/volume.ts). */
+  hairVol: HairVolumeBase;
   ow: number;
   oh: number;
 }
@@ -693,6 +784,7 @@ export function makeBindGroup(core: Core, uniform: any, image: any, gain: any | 
       { binding: 4, resource: (fields[0] ?? core.dummyField).createView() },
       { binding: 5, resource: (fields[1] ?? core.dummyField).createView() },
       { binding: 6, resource: (fields[2] ?? core.dummyField).createView() },
+      { binding: 16, resource: (fields[3] ?? core.dummyField).createView() },
       ...[mk.coefP, mk.coefH, mk.fgP, mk.bgP, mk.fgH, mk.bgH, mk.own, mk.ownH, mk.hairT].map((t, i) => ({ binding: 7 + i, resource: t.createView() })),
     ],
   });

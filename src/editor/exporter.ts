@@ -12,7 +12,7 @@ import type { WarpEngine } from '../warp/engine';
 import type { MaskData } from '../gpu/core';
 import { preparePersonLayer, toMaskData } from '../vision/personLayer';
 
-/** The photo's person layer when the edit needs it (hair); already prepared by then. */
+/** The photo's person layer when the edit needs it (hair colour or volume); already prepared by then. */
 async function masksFor(photo: Photo, edit: EditState): Promise<MaskData | null> {
   if (!hairActive(edit.hair)) return null;
   return toMaskData(await preparePersonLayer(photo, () => undefined));
@@ -189,10 +189,13 @@ export async function exportPhoto(
       : await decodeToCanvas(photo.file, opts.longSide);
 
   onStage?.('render');
-  const layers = warp.layersFor(edit);
+  let masks: MaskData | null = null;
   let rendered: HTMLCanvasElement;
+  let layers: ReturnType<WarpEngine['layersFor']>;
   try {
-    const masks = await masksFor(photo, edit);
+    masks = await masksFor(photo, edit);
+    if (masks) warp.setHairVolume(masks.hairVol);
+    layers = warp.layersFor(edit);
     // Raw upload and readback: no browser colour conversion touches export pixels.
     rendered = await renderEdited(source, edit, layers, true, masks);
   } finally {
@@ -223,7 +226,7 @@ export async function exportPhoto(
       const gm = await getPhotoGainMap(photo);
       if (!gm) throw new Error('gain map could not be decoded');
       // The gain map follows the geometry (same warp field), not the colour edits.
-      const transform = hasWarp(layers) ? (m: typeof gm) => warpGainMap(m, layers) : undefined;
+      const transform = hasWarp(layers) ? (m: typeof gm) => warpGainMap(m, layers, edit, masks) : undefined;
       const r = await attachGainMap(bytes, gm, { width, height }, photo, transform);
       bytes = r.bytes;
       hdr = { gainMapWidth: r.gainMapWidth, gainMapHeight: r.gainMapHeight, gainMapBytes: r.gainMapBytes, ms: performance.now() - tHdr };
@@ -260,7 +263,9 @@ export async function estimateSize(photo: Photo, edit: EditState, warp: WarpEngi
   const sample = downscaleTo(w, w.width, w.height, src.width, src.height);
   let rendered: HTMLCanvasElement;
   try {
-    rendered = await renderEdited(sample, edit, warp.layersFor(edit), true, await masksFor(photo, edit));
+    const masks = await masksFor(photo, edit);
+    if (masks) warp.setHairVolume(masks.hairVol);
+    rendered = await renderEdited(sample, edit, warp.layersFor(edit), true, masks);
   } finally {
     freeCanvas(sample);
   }

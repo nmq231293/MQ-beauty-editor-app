@@ -137,6 +137,13 @@ export function Editor({ photo, onClose }: Props) {
     d.setMaskView(maskView, person);
   }, [maskData, maskView, person, view.display, view.ready]);
 
+  // Hair volume base fields come with the person layer.
+  useEffect(() => {
+    engine.setHairVolume(people.layer?.maps.hairVol ?? null);
+    engine.sync(editRef.current);
+    view.display.current?.setLayers(engine.layers());
+  }, [people.layer, engine, view.display, view.ready]);
+
   const onStroke = useCallback(
     (stroke: LiquifyStroke) => history.commit({ ...editRef.current, liquify: [...editRef.current.liquify, stroke] }),
     [history.commit],
